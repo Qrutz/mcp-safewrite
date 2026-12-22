@@ -1,4 +1,4 @@
-# The tool call timed out. Did it happen?
+# The tool call timed out: did it happen
 
 The agent called a write tool. The client said it timed out, or the connection dropped. You do not know if the invoice exists, if the email went out, or if the row was updated. Retrying might do it twice. Not retrying might mean it never happened.
 

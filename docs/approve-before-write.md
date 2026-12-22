@@ -65,7 +65,7 @@ It prints a local address with a secret token in it. Open it in a browser on the
 
 ## What this does not cover
 
-- This is a seat belt, not a lock. `--force` lets the commands run without a terminal, so an agent with a shell can approve its own call. Do not give such an agent a shell if approval must hold.
+- This is a seat belt. It does not lock anything. `--force` lets the commands run without a terminal, so an agent with a shell can approve its own call. Do not give such an agent a shell if approval must hold.
 - The approval wait must be shorter than the client's tool timeout. See [clients.md](clients.md).
 - The proxy keeps the full arguments of a pending call in memory, because the log keeps a redacted copy. If the arguments held redacted values and the proxy that received the call stops before the approval, the approved call fails with a sentence that says so. Nothing is sent. The agent sends the call again.
 - The decision is stored in the local SQLite file. Approving from another machine or a phone is not built.

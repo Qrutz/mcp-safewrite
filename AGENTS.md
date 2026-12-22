@@ -81,7 +81,7 @@ Some tools wait for a person. Your call then blocks for up to about 45 seconds.
 - Still waiting: you get an id. Tell the user it is waiting for approval with `mcp-safewrite approve <id>` or the page from `mcp-safewrite ui`, then call `approval_status({ "id": "w_..." })` to wait again.
 - Expired after 10 minutes: nothing was sent.
 
-Do not run `mcp-safewrite approve` yourself. It refuses without a terminal, and `--force` exists for people, not agents.
+Do not run `mcp-safewrite approve` yourself. It refuses without a terminal. `--force` is for a person who runs it from a script.
 
 ## Setting it up for a user
 
