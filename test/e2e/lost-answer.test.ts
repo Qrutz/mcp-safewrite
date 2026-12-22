@@ -92,8 +92,14 @@ describeE2E("lost answer", () => {
     expect(sb.hitCount("create_invoice")).toBe(1);
     expect(await sb.status(row.id)).toBe("unknown");
 
+    // The settle time counts from when the proxy sent the call, which on a slow machine is
+    // later than this test's own clock. Ask again until the settle time has passed.
     await sleep(Math.max(0, sentAt + 4_300 - Date.now()));
-    const retry = await proxy.call("create_invoice", invoiceArgs("O-6301"));
+    let retry = await proxy.call("create_invoice", invoiceArgs("O-6301"));
+    for (let i = 0; i < 20 && retry.isError && textOf(retry).includes("did not find it yet"); i++) {
+      await sleep(500);
+      retry = await proxy.call("create_invoice", invoiceArgs("O-6301"));
+    }
     expect(retry.isError).toBeFalsy();
     expect(jsonOf(retry).order_id).toBe("O-6301");
     expect(sb.hitCount("create_invoice")).toBe(2);
