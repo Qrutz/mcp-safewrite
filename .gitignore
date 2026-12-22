@@ -8,3 +8,7 @@ coverage/
 *.db-wal
 *.db-shm
 tmp/
+
+# Owner notes, not part of the project
+launch/
+SHIP-REPORT.md

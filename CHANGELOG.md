@@ -38,4 +38,4 @@ First release.
 - A refusal with a sentence for upstream servers that need an OAuth sign-in. OAuth is not supported.
 - An error with a sentence when an upstream server asks the user for input in the middle of a call (elicitation, sampling, roots). Passing those through is not supported.
 
-[0.1.0]: https://github.com/OWNER/mcp-safewrite/releases/tag/v0.1.0
+[0.1.0]: https://github.com/Qrutz/mcp-safewrite/releases/tag/v0.1.0

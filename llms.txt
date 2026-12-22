@@ -23,23 +23,23 @@ It does not: run OAuth sign-ins for upstream servers, listen on HTTP for agents 
 
 ## Docs
 
-- [README](https://github.com/OWNER/mcp-safewrite#readme): what it does, install for four clients, config reference, limits
-- [AGENTS.md](https://github.com/OWNER/mcp-safewrite/blob/main/AGENTS.md): how an agent should use idempotency_key, dry_run, undo_write, resolve_write and approval_status
-- [Configuration](https://github.com/OWNER/mcp-safewrite/blob/main/docs/configuration.md): every config field with type, default and example
-- [Clients](https://github.com/OWNER/mcp-safewrite/blob/main/docs/clients.md): Claude Code, Claude Desktop, Cursor and Codex setup, name limits and timeouts
-- [How it works](https://github.com/OWNER/mcp-safewrite/blob/main/docs/how-it-works.md): row states and what frees a key
-- [Servers](https://github.com/OWNER/mcp-safewrite/blob/main/docs/servers.md): shipped presets for known servers
+- [README](https://github.com/Qrutz/mcp-safewrite#readme): what it does, install for four clients, config reference, limits
+- [AGENTS.md](https://github.com/Qrutz/mcp-safewrite/blob/main/AGENTS.md): how an agent should use idempotency_key, dry_run, undo_write, resolve_write and approval_status
+- [Configuration](https://github.com/Qrutz/mcp-safewrite/blob/main/docs/configuration.md): every config field with type, default and example
+- [Clients](https://github.com/Qrutz/mcp-safewrite/blob/main/docs/clients.md): Claude Code, Claude Desktop, Cursor and Codex setup, name limits and timeouts
+- [How it works](https://github.com/Qrutz/mcp-safewrite/blob/main/docs/how-it-works.md): row states and what frees a key
+- [Servers](https://github.com/Qrutz/mcp-safewrite/blob/main/docs/servers.md): shipped presets for known servers
 
 ## Problems
 
-- [Duplicate charges](https://github.com/OWNER/mcp-safewrite/blob/main/docs/duplicate-charges.md): agent charged the customer twice
-- [Duplicate emails](https://github.com/OWNER/mcp-safewrite/blob/main/docs/duplicate-emails.md): agent sent the email twice
-- [Lost answers](https://github.com/OWNER/mcp-safewrite/blob/main/docs/lost-answers.md): the call timed out, did it happen
-- [Preview a write](https://github.com/OWNER/mcp-safewrite/blob/main/docs/preview-a-write.md): dry run for MCP tool calls
-- [Undo agent actions](https://github.com/OWNER/mcp-safewrite/blob/main/docs/undo-agent-actions.md): take back what an agent did
-- [Approve before write](https://github.com/OWNER/mcp-safewrite/blob/main/docs/approve-before-write.md): human approval before an MCP tool call
+- [Duplicate charges](https://github.com/Qrutz/mcp-safewrite/blob/main/docs/duplicate-charges.md): agent charged the customer twice
+- [Duplicate emails](https://github.com/Qrutz/mcp-safewrite/blob/main/docs/duplicate-emails.md): agent sent the email twice
+- [Lost answers](https://github.com/Qrutz/mcp-safewrite/blob/main/docs/lost-answers.md): the call timed out, did it happen
+- [Preview a write](https://github.com/Qrutz/mcp-safewrite/blob/main/docs/preview-a-write.md): dry run for MCP tool calls
+- [Undo agent actions](https://github.com/Qrutz/mcp-safewrite/blob/main/docs/undo-agent-actions.md): take back what an agent did
+- [Approve before write](https://github.com/Qrutz/mcp-safewrite/blob/main/docs/approve-before-write.md): human approval before an MCP tool call
 
 ## Optional
 
-- [Examples](https://github.com/OWNER/mcp-safewrite/tree/main/examples): complete config files
-- [Changelog](https://github.com/OWNER/mcp-safewrite/blob/main/CHANGELOG.md)
+- [Examples](https://github.com/Qrutz/mcp-safewrite/tree/main/examples): complete config files
+- [Changelog](https://github.com/Qrutz/mcp-safewrite/blob/main/CHANGELOG.md)

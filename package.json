@@ -1,7 +1,7 @@
 {
   "name": "mcp-safewrite",
   "version": "0.1.0",
-  "description": "An MCP proxy that makes agent tool calls safe to repeat, previewable and undoable. Stops duplicate writes, adds dry run, a local write log with undo, and human approval.",
+  "description": "MCP proxy that stops AI agents from doing things twice. Adds idempotency, dry run, undo and human approval to the tool calls of any MCP server.",
   "author": "Rhetra",
   "license": "Apache-2.0",
   "type": "module",
@@ -46,32 +46,46 @@
   "keywords": [
     "mcp",
     "model-context-protocol",
+    "modelcontextprotocol",
     "mcp-proxy",
     "mcp-server",
+    "mcp-gateway",
+    "mcp-middleware",
     "idempotency",
     "idempotency-key",
-    "duplicate",
+    "deduplication",
+    "duplicate-prevention",
+    "exactly-once",
     "retry",
+    "safe-retries",
     "dry-run",
+    "preview",
     "undo",
+    "rollback",
     "approval",
     "human-in-the-loop",
     "audit-log",
+    "guardrails",
+    "tool-calls",
     "ai-agents",
+    "agent",
     "agent-safety",
+    "llm",
     "claude",
+    "claude-code",
+    "claude-desktop",
     "cursor",
     "codex"
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/OWNER/mcp-safewrite.git"
+    "url": "git+https://github.com/Qrutz/mcp-safewrite.git"
   },
-  "homepage": "https://github.com/OWNER/mcp-safewrite#readme",
+  "homepage": "https://github.com/Qrutz/mcp-safewrite#readme",
   "bugs": {
-    "url": "https://github.com/OWNER/mcp-safewrite/issues"
+    "url": "https://github.com/Qrutz/mcp-safewrite/issues"
   },
-  "mcpName": "io.github.OWNER/mcp-safewrite",
+  "mcpName": "io.github.Qrutz/mcp-safewrite",
   "dependencies": {
     "@modelcontextprotocol/client": "^2.6.0",
     "@modelcontextprotocol/server": "^2.6.0"

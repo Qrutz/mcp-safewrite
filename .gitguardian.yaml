@@ -1,0 +1,7 @@
+# The tests check that secrets never reach disk, so they contain made-up
+# secret-shaped strings (fake API keys, fake tokens, test card numbers).
+version: 2
+secret:
+  ignored_paths:
+    - "test/**"
+    - "docs/**"
