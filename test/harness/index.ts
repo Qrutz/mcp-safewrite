@@ -47,7 +47,7 @@ export interface Hit {
 
 export interface FaultRule {
   tool?: string;
-  mode: "delay" | "hang" | "exit" | "is_error" | "rpc_error" | "fail" | "exit_before";
+  mode: "delay" | "hang" | "exit" | "is_error" | "rpc_error" | "fail" | "exit_before" | "drop";
   times?: number;
   ms?: number;
   match?: Record<string, unknown>;

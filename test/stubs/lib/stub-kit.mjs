@@ -26,6 +26,7 @@
 //   rpc_error  answer with a JSON-RPC error, write nothing
 //   fail       same as is_error; use with `times` for "fail the first K calls"
 //   exit_before  exit the process without writing
+//   drop       write nothing and never answer (the call got lost before it did anything)
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -165,6 +166,9 @@ export function installTools(server, getTools, opts = {}) {
           throw new ProtocolError(-32000, fault.message || `${name}: internal server error (injected)`);
         case "exit_before":
           process.exit(3);
+          break;
+        case "drop":
+          await new Promise(() => {});
           break;
         case "hang":
         case "exit": {
