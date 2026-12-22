@@ -32,9 +32,10 @@ The file is JSON with comments allowed. Unknown fields are an error that names t
 | `state` | string | `~/.mcp-safewrite` | Directory of the SQLite file. A relative path is relative to the config file. |
 | `retention` | string | `"30d"` | How long arguments and results are kept. `"forever"` keeps them. |
 | `dedupeWindow` | number or duration | `"10m"` | The identical-call window for every server. `0` turns it off. |
+| `keyWindow` | number, duration or `"forever"` | `"24h"` | How long a caller `idempotency_key` is remembered. After that the same key is a new call. |
 | `approval.wait` | number or duration | `"45s"` | How long one call waits for a decision before it answers "still pending". |
 | `approval.timeout` | number or duration | `"10m"` | When a pending request expires. |
-| `notes` | boolean | `true` | Add a text block with the write id to each write result. |
+| `notes` | boolean | `true` | Add a note with the write id to each write result. A replay carries its note whatever this is. |
 | `$schema` | string | | Ignored. Allowed so an editor can point at a schema. |
 
 A duration is a number of milliseconds or a string like `"1500ms"`, `"90s"`, `"5m"`, `"2h"`, `"30d"`.
@@ -68,6 +69,7 @@ A server has either `command` (stdio) or `url` (streamable HTTP).
 | `approve` | `"writes"` or `false` | `false` | `"writes"` holds every write on this server for a person. |
 | `inject` | boolean | `true` | `false` does not add `idempotency_key` and `dry_run` to tool schemas. |
 | `dedupeWindow` | number or duration | top level | Identical-call window for this server. |
+| `keyWindow` | number, duration or `"forever"` | top level | How long a caller `idempotency_key` is remembered on this server. |
 | `timeout` | number or duration | `5m` writes, `60s` reads | How long to wait for an upstream answer. |
 | `tools` | object | | Per tool settings, by upstream tool name. |
 | `type` | string | | Accepted so a block copied from a client config works. `stdio`, `http`, `streamable-http`, `streamableHttp` or `sse`. It must agree with `command` or `url`. |
@@ -98,6 +100,7 @@ A server name may hold letters, digits, `_`, `-` and `.`, and must start with a 
 | `redact` | string[] | Extra argument names whose values never reach disk. | `["iban"]` |
 | `timeout` | number or duration | Upstream answer timeout for this tool. | `"90s"` |
 | `dedupeWindow` | number or duration | Identical-call window for this tool. `0` is off. | `0` |
+| `keyWindow` | number, duration or `"forever"` | How long a caller `idempotency_key` is remembered for this tool. | `"forever"` |
 | `note` | string | One sentence added to the tool description the agent sees. | `"Use the order id as idempotency_key."` |
 
 `undo` has three forms:
@@ -111,7 +114,7 @@ A server name may hold letters, digits, `_`, `-` and `.`, and must start with a 
 } }
 ```
 
-A config entry for a tool that does not exist upstream is a warning on stderr, not an error.
+A config entry for a tool that does not exist upstream is a warning on stderr, not an error. A preset entry for a tool this server version does not have prints nothing. `mcp-safewrite check` lists those tools in one line.
 
 ## Environment references
 
@@ -159,6 +162,7 @@ A reference that cannot be resolved refuses the undo and names it. It never beco
 - A preset's tool entry is applied first, then your config's tool entry on top of it. `redact` lists from both are joined.
 - `timeout`: the tool's config entry, then the server, then the preset entry, then 5 minutes for writes and 60 seconds for reads.
 - `dedupeWindow`: the tool's config entry, then the server, then the preset entry, then the top level, then 10 minutes. A tool that is a write only because nothing marked it as a read, and whose name starts with a read word, gets `0` unless its own entry sets one. Reads always get `0`.
+- `keyWindow`: the tool's config entry, then the server, then the preset entry, then the top level, then 24 hours. `"forever"` at any level means a caller key never lets go.
 - `approve`: the tool's config entry, then the server's `approve`, then the preset entry. Reads never wait.
 - `unique`, `dryRun`, `undo`, `stays` and `lookup` apply only to writes.
 - If a `unique` argument is missing or empty in a call, that call gets no declared key and falls back to the identical-call rule. A `unique` name that is not in the tool's input schema prints a warning.

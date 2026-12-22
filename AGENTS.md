@@ -24,13 +24,15 @@ Keys are up to 200 characters. Do not put secrets in a key.
 
 If you really mean to do the same thing again (a second reminder email a week later), use a new key that names the new event: `reminder-2-invoice-O-1001`.
 
-The user may also have declared `unique` arguments for a tool. The tool description then says "runs once per ...". The proxy builds the key from those arguments and you do not need to send one. A key you send wins over `unique`, so do not send a fresh key to get around a refusal.
+The user may also have declared `unique` arguments for a tool. The tool description then says "runs once per ...". The proxy builds the key from those arguments and you do not need to send one. The declared rule wins over a key you send, so a fresh key does not get around it.
+
+A key is remembered for 24 hours unless the user set another time. After that the same key is a new call, so name the event in the key (`delete-entity-acme-2026-12-22`), not only the thing.
 
 Without either, identical write calls within 10 minutes are treated as one. That rule skips tools whose names start with read words such as `get`, `list` or `search`.
 
 ## A replayed answer
 
-If a result carries a note saying it was replayed, the call did not run again. You got the stored result of the first call, with the time it was made. Treat the work as done. Do not retry with a new key unless the user wants a second one.
+If a result carries a note that starts with "Nothing was sent", the call did not run again. You got the stored result of the first call, and the note says how long ago that call was made. When the result has structured content, the same facts are in it under `mcp_safewrite`: `note`, `write_id`, `replayed` and `undo_available`. If the first call is the work you meant, treat it as done. If you meant a new write (the note says the first call is from an earlier task), send it again with a new key.
 
 A refusal that says the same key was used with different arguments means an earlier call already ran for that event. Report it to the user. Do not change the key to force it through.
 

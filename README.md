@@ -12,34 +12,35 @@ It runs on your machine. State is one SQLite file. There is no server to run and
 mcp-safewrite demo  (proxy: node dist/cli/main.js --config safewrite.json)
 config: billing.create_invoice: unique ["order_id"], undo void_invoice; mail.send_email: approve, no undo
 > 1. create an invoice create_invoice({order_id: "O-1001",amount: 120,currency: "EUR"})
-  {"id":"inv_05420055","order_id":"O-1001","amount":120,"currency":"EUR","customer_email":null,...
-  [mcp-safewrite] Write w_xdrghhkg is logged. It can be undone: call undo_write with id "w_xdrg...
+  {"id":"inv_6636400f","order_id":"O-1001","amount":120,"currency":"EUR","customer_email":null,...
+  [mcp-safewrite] Write w_krf4759s is logged. It can be undone: call undo_write with id "w_krf4...
 > 2. same call again (a retry) create_invoice({order_id: "O-1001",amount: 120,currency: "EUR"})
-  {"id":"inv_05420055","order_id":"O-1001","amount":120,"currency":"EUR","customer_email":null,...
-  [mcp-safewrite] This is a replay of write w_xdrghhkg, first made just now (2026-12-22T12:59:4...
+  {"id":"inv_6636400f","order_id":"O-1001","amount":120,"currency":"EUR","customer_email":null,...
+  [mcp-safewrite] Nothing was sent: this is the stored result of write w_krf4759s, made just no...
 > 3. dry run of another order create_invoice({order_id: "O-1002",amount: 120,currency: "EUR",dr...)
   [mcp-safewrite] Dry run. Nothing was sent and nothing was logged. The call would be: tool cre...
 > 4. send an email (needs approval) send_email({to: "customer@example.test",subject: "Invoice O...)
-  [a person, in another terminal] mcp-safewrite approve w_x2ugbabr
-  Approved w_x2ugbabr. The proxy sends the call the next time it checks, or when the agent asks...
-  {"id":"msg_8c3d5fde","status":"sent"}
-  [mcp-safewrite] Write w_x2ugbabr is logged. It cannot be undone: the tool send_email is decla...
-> 5. undo the invoice undo_write({id: "w_xdrghhkg"})
-  {"id":"inv_05420055","order_id":"O-1001","amount":120,"currency":"EUR","customer_email":null,...
-  [mcp-safewrite] Write w_xdrghhkg was undone by w_j62qrtbt, through the tool void_invoice. Its...
-> 6. undo the email undo_write({id: "w_x2ugbabr"})
-  [mcp-safewrite] Write w_x2ugbabr cannot be undone: the tool send_email is declared as not und...
+  [a person, in another terminal] mcp-safewrite approve w_d748grre
+  Approved w_d748grre. The proxy sends the call the next time it checks, or when the agent asks...
+  {"id":"msg_dcb90eef","status":"sent"}
+  [mcp-safewrite] Write w_d748grre is logged. It cannot be undone: the tool send_email is decla...
+> 5. undo the invoice undo_write({id: "w_krf4759s"})
+  {"id":"inv_6636400f","order_id":"O-1001","amount":120,"currency":"EUR","customer_email":null,...
+  [mcp-safewrite] Write w_krf4759s was undone by w_ajst3fuy, through the tool void_invoice. Its...
+> 6. undo the email undo_write({id: "w_d748grre"})
+  [mcp-safewrite] Write w_d748grre cannot be undone: the tool send_email is declared as not und...
   What stays:
-  - The call send_email on server mail, made just now (2026-12-22T12:59:48.871Z).
+  - The call send_email on server mail, made just now (2026-12-22T13:19:01.847Z).
   - Its arguments: {"to":"customer@example.test","subject":"Invoice O-1001","body":"Your invoic...
-  - Its result: {"id":"msg_8c3d5fde","status":"sent"}
+  - Its result: {"id":"msg_dcb90eef","status":"sent"}
   - The email was delivered to customer@example.test.
+  (1 more lines)
 > 7. what happened recent_writes({})
   [mcp-safewrite] safewrite_status: every configured server is connected.
   3 writes, newest first. Reads are not logged.
-  w_j62qrtbt | just now | done | undo of w_xdrghhkg with void_invoice | server billing | argume...
-  w_x2ugbabr | just now | done | send_email | server mail | arguments {"to":"customer@example.t...
-  w_xdrghhkg | just now | done | create_invoice | server billing | arguments {"order_id":"O-100...
+  w_ajst3fuy | just now | done | undo of w_krf4759s with void_invoice | server billing | argume...
+  w_d748grre | just now | done | send_email | server mail | arguments {"to":"customer@example.t...
+  w_krf4759s | just now | done | create_invoice | server billing | arguments {"order_id":"O-100...
 ```
 
 ## Install
@@ -75,7 +76,9 @@ command = "npx"
 args = ["-y", "mcp-safewrite", "--", "npx", "-y", "@modelcontextprotocol/server-memory"]
 ```
 
-Tested end to end with Claude Code. The other three use the same stdio launch and are documented from their own docs. See [docs/clients.md](docs/clients.md) for file locations, name length limits and timeouts.
+Claude Code asks you to approve a project `.mcp.json` the first time you run `claude` in that project. Headless runs (`claude -p`) need `--mcp-config .mcp.json`.
+
+Tested end to end with Claude Code 2.1.346. Claude Desktop, Cursor and Codex use the same stdio launch; their configs were checked offline (the launch command, both protocol versions, tool names and schemas), not inside the apps. See [docs/clients.md](docs/clients.md) for file locations, name length limits and timeouts.
 
 With no config file you get the write log, protection while a call is in flight, the lost-answer rule, `dry_run` and the 10-minute identical-call rule. A shipped preset is applied when the server is recognised ([docs/servers.md](docs/servers.md)). The wrapped server keeps the environment your client gives the proxy. `--name` sets the server name and `--preset NAME` or `--preset none` picks a preset.
 
@@ -100,7 +103,7 @@ For declared keys, undo, approval and more than one server, write a config file 
 
 ## Repeat safety
 
-Every write tool gets an optional `idempotency_key` argument. Two calls with the same key run once. The second call gets the first call's stored result and a note that says it was replayed.
+Every write tool gets an optional `idempotency_key` argument. Two calls with the same key run once. The second call gets the first call's stored result and a note that says nothing was sent and how old the first call is. A key is remembered for 24 hours (`keyWindow`). After that the same key is a new call.
 
 ```json
 { "name": "create_invoice", "arguments": { "order_id": "O-1001", "amount": 4200, "idempotency_key": "invoice-for-order-O-1001" } }
@@ -167,6 +170,7 @@ What stays:
 - Its arguments: <arguments>
 - Its result: <result>
 - The email was delivered to <the to argument>.
+This list is what the log knows. Later calls may have changed these things: see recent_writes.
 ```
 
 From a terminal, `mcp-safewrite undo <id> --config <file>` starts the upstream servers, runs the same undo once and prints the answer. `--dry-run` shows the inverse call and sends nothing.
@@ -236,6 +240,7 @@ One JSON file, comments allowed. `servers` has the same shape as `mcpServers` in
 | `note` | tool | One sentence added to the tool description | |
 | `timeout` | top, server, tool | How long to wait for an upstream answer | `5m` for writes |
 | `dedupeWindow` | top, server, tool | Identical-call window, `0` is off | `10m` |
+| `keyWindow` | top, server, tool | How long an `idempotency_key` is remembered. A duration or `"forever"` | `24h` |
 | `state` | top | Directory of the SQLite file | `~/.mcp-safewrite` |
 | `retention` | top | `"30d"`, `"forever"` | `30d` |
 | `approval.wait` | top | How long one call waits for a decision | `45s` |
@@ -268,7 +273,11 @@ If an upstream tool has the same name as one of these, the upstream tool is expo
 
 - A call that failed may still have done part of its work upstream. Failure frees the key, so a retry runs again. The failure note says this.
 - Undo works only where you declared an inverse, or a preset did. Everything else is refused with a list of what stays.
-- An `idempotency_key` from the agent wins over `unique`. An agent that sends a fresh key on purpose gets a second write. The refusal for different arguments says that a new key makes a second write.
+- A declared `unique` rule wins over an `idempotency_key`. Without one, an agent that sends a fresh key on purpose gets a second write. The refusal for different arguments says that a new key makes a second write.
+- An `idempotency_key` is remembered for 24 hours. After that the same key with the same arguments is sent again. Set `"keyWindow"` (a duration or `"forever"`) at the top, on a server or on a tool to change it. A declared `unique` key never expires.
+- Write tools are listed without their `outputSchema`. The proxy answers some calls to a write tool itself (a preview, a pending approval, a refusal) and adds a note to the rest, so the upstream's output schema no longer describes every answer. Read tools keep theirs.
+- When a write result has structured content, the proxy adds one key to it, `mcp_safewrite`, with the note, the write id, `replayed` and `undo_available`. Some clients show the model only the structured content, so the note has to be there too.
+- In zero-config mode the server name comes from the command, for example `mcp-server-memory`. Keys and the log are scoped by that name. Two commands that give the same name share keys. `--name` sets the name.
 - An approved call whose arguments held redacted values can only be sent by the proxy process that received it. If that process stopped before the approval, the call fails with a sentence that says so, and nothing is sent.
 - Approval is a seat belt. `approve` and `reject` refuse to run without a terminal, but an agent with a shell can pass `--force`. Do not rely on it against an agent that has shell access and wants to get around it.
 - Upstream servers that need an OAuth sign-in are refused with an explanation. Use a static token header if the server offers one, or run an OAuth bridge such as `mcp-remote` as a stdio upstream.

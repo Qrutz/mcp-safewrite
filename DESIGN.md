@@ -57,7 +57,13 @@ The model controls only a tool's `arguments`. No client lets the model set
 - A companion tool, `preview_write({tool, arguments})`, previews any write. It
   works when injection is off or impossible.
 - `inject: false` in the config turns injection off for a server.
-- Read tools are passed through byte for byte: schema, annotations, result.
+- Write tools are listed without their `outputSchema`. The proxy answers some
+  calls to a write tool itself (a preview, a pending approval, a refusal) and
+  adds a note to the rest, so the upstream's output schema no longer describes
+  every answer. A dry run and a pending approval are ordinary answers, not
+  errors. A rejection, an expiry, a refusal and a failure are errors.
+- Read tools are passed through byte for byte: schema, output schema,
+  annotations, result.
 - Upstream annotations are preserved on every tool, because clients use them
   (Codex prompts for tools not marked read-only).
 
@@ -81,11 +87,15 @@ decides who runs. There is no read before the write to lose a race in.
 
 Where the key comes from, first match wins:
 
-1. **Caller:** `idempotency_key` in the call.
-2. **Declared:** the tool's `unique` list, for example `["order_id"]`. The key
+1. **Declared:** the tool's `unique` list, for example `["order_id"]`. The key
    is a digest of those argument values. A scalar counts by its text, so `1042`
    and `"1042"` are the same order. If any named argument is missing or empty,
-   no key is derived from the declaration.
+   no key is derived from the declaration. A declared key never expires.
+2. **Caller:** `idempotency_key` in the call. It is remembered for `keyWindow`
+   (default 24 hours, `"forever"` allowed; top level, per server, per tool).
+   After that the same key is a new call, exactly as an automatic key lets go
+   after its window. A model that reuses a key name for a new, intended write
+   the next day must not get a silent replay.
 3. **Automatic (zero config):** a digest of the whole argument object, held for
    `dedupeWindow` (default 10 minutes). After the window the same call is sent
    again. Skipped for tools whose name looks like a read (`get`, `list`, `read`,
@@ -97,8 +107,9 @@ Where the key comes from, first match wins:
 Rules, each a decision:
 
 - **Same key, same arguments:** the first row is the answer. The result is the
-  stored result plus a note that says it was replayed, when the first call was
-  made, and how to send it again on purpose (a new `idempotency_key`).
+  stored result plus a note that starts with "Nothing was sent", says how long
+  ago the first call was made and names its write id, and says how to send it
+  again on purpose (a new `idempotency_key`; for a declared rule, undo first).
 - **Same key, different arguments:** refused with a sentence. For a declared key
   the sentence states the rule ("runs once per order_id "O-1001", and write
   w_x already ran for it").
@@ -110,7 +121,8 @@ Rules, each a decision:
 - **Rejected or expired approval frees the key.** So does an undone write.
 - **A dry run never takes a key and is never answered from one.** It does say
   when the real call would be a replay.
-- **Keys last as long as their row.** Caller and declared keys have no expiry.
+- **How long a key lasts.** A declared key has no expiry. A caller key lasts
+  `keyWindow` (24 hours). An automatic key lasts `dedupeWindow` (10 minutes).
 
 ### The lost answer
 
@@ -142,7 +154,7 @@ first caller's promise. Across processes it polls the row.
 
 `dry_run: true` or `preview_write`:
 
-- **Default:** nothing is sent. The answer is the exact call that would go out
+- **Default:** nothing is sent, and the answer is not an error. The answer is the exact call that would go out
   (server, tool, arguments after stripping), the key it would run under and
   where that key comes from, whether it would be a replay or a refusal, whether
   it would wait for approval, and whether undo would be available. Not logged.
@@ -171,7 +183,8 @@ inverse through the same pipeline, so approval and the lost-answer rules apply.
 - A template value that cannot be resolved refuses the undo and names the value.
 - No inverse declared, or `undo: false`: undo is refused. The answer lists what
   stays: the call that was made, when, with what, and any `stays` sentences from
-  the config ("The email was delivered to $args.to").
+  the config ("The email was delivered to $args.to"). The list ends by saying
+  that it is what the log knows, and that later calls may have changed things.
 - Only a write with status `ok` can be undone. `unknown` is refused until it is
   resolved. A dry run, a failed call and a pending call have nothing to undo.
 - Undo twice is refused and names the first undo. A unique index on `undoes`
@@ -229,15 +242,17 @@ runs. Clients also already have their own per-call permission prompts.
   (images, audio) are stored as type, size and digest. A replay of such a
   result says what is missing.
 - Retention: 30 days by default (`retention: "30d"`, `"forever"` allowed).
-  After that, arguments and results are deleted. A row with a caller or
-  declared key keeps its key and digest, so "one invoice per order" still holds.
-  Rows with an automatic key or no key are deleted whole.
+  After that, arguments and results are deleted. A row that still holds a
+  caller or declared key keeps its key and digest, so "one invoice per order"
+  still holds. Rows with an automatic key or no key are deleted whole.
 
 ## 9. Tool lists, names, large results
 
 - On upstream `tools/list_changed` the proxy refetches, reclassifies and tells
-  the client. Config that names a tool that does not exist is a warning on
-  stderr, not an error.
+  the client. A user config that names a tool that does not exist is a warning
+  on stderr, not an error. A preset that has settings for a tool this server
+  version does not have prints nothing (versions differ). `check` shows those
+  tools in one line.
 - Names are unchanged when unique. If two servers have a tool with the same
   name, or a tool collides with one of the proxy's own, each colliding tool is
   exposed as `<server>_<tool>`. A warning is printed if a name passes 60
@@ -246,8 +261,15 @@ runs. Clients also already have their own per-call permission prompts.
   `resolve_write`.
 - Results are streamed through unmodified in size. Only the stored copy is cut.
 - Write results get one extra text block at the end: the write id and whether
-  undo is available. `notes: false` turns it off. Structured content is never
-  changed.
+  undo is available. `notes: false` turns it off for fresh writes. A replay and
+  a recovered result always carry their note.
+- Some clients (Claude Code 2.1.346) show the model only `structuredContent`
+  when a result has it, and drop the content blocks. So when a write result has
+  structured content, the proxy adds one key to a copy of it, `mcp_safewrite`:
+  `{ note, write_id, replayed, undo_available }`. `note` is the sentence of the
+  text block. The upstream's object and the stored object are never changed.
+  With `notes: false` the key is still added on replays and recoveries, and
+  left out on fresh writes.
 - Resources and prompts are passed through (list, read, get). No subscriptions.
 - Progress notifications from upstream are forwarded.
 
@@ -278,7 +300,9 @@ The `servers` section has the same shape as `mcpServers` in client configs, and
 ```
 
 Zero config: `mcp-safewrite -- <the command you already run>` wraps one stdio
-server. It gives the log, in-flight and lost-answer protection, and the
+server. The server name comes from the command (for example
+`mcp-server-memory`), keys and the log are scoped by that name, and `--name`
+sets it. It gives the log, in-flight and lost-answer protection, and the
 10-minute identical-call rule. A preset is applied when the server is recognised
 by its `serverInfo.name` or its npm package name.
 

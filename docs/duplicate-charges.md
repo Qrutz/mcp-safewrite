@@ -63,7 +63,7 @@ Without `unique`, the agent can pass `idempotency_key: "charge-order-O-1001"`. W
 
 - If the upstream answered with an error, the key is freed and a retry runs. A payment API can fail after it charged. Check before retrying.
 - Keys live in one SQLite file on one machine. Two machines running their own proxies do not see each other's charges.
-- An `idempotency_key` from the agent wins over `unique`. An agent that sends a new key gets a new charge. The refusal for a repeat with different arguments says so, so the agent knows what a new key means.
+- A declared `unique` rule wins over an `idempotency_key` from the agent. Without `unique`, an agent that sends a new key gets a new charge, and a key is remembered for 24 hours (`keyWindow`).
 - A different order id is a different charge. The proxy cannot tell that two orders are the same purchase.
 - Undo is a refund only if you declare it. Refunds have their own fees and timing in the payment system.
 - If your payment API takes its own idempotency key, pass one too. The proxy forwards `idempotency_key` when the upstream schema already has that argument.

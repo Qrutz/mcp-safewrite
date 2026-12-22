@@ -16,18 +16,18 @@ A tool classified as a read is passed through byte for byte: schema, annotations
 
 ## Writes
 
-A write tool keeps its upstream schema and annotations. Two optional properties are added to its schema, `idempotency_key` and `dry_run`. They are removed before the call is forwarded. They are not added when the schema has a root `anyOf`, `oneOf` or `allOf`, is not an object schema, or the server has `inject: false`.
+A write tool keeps its upstream input schema and annotations. It is listed without its `outputSchema`: the proxy answers some calls itself (a preview, a pending approval, a refusal) and adds a note to the rest, so that schema no longer describes every answer. Two optional properties are added to its schema, `idempotency_key` and `dry_run`. They are removed before the call is forwarded. They are not added when the schema has a root `anyOf`, `oneOf` or `allOf`, is not an object schema, or the server has `inject: false`.
 
 Each write call becomes one row in the log. The row has an id (`w_` plus 8 random characters), the server, tool, redacted arguments, redacted result, a status, and maybe a key.
 
 ## Keys
 
-A key is scoped to one tool on one server. A unique index in SQLite over the rows that hold a key decides which call runs. The first match gives the key:
+A key is scoped to one tool on one server. In zero-config mode the server name comes from the command, for example `mcp-server-memory` for `npx -y mcp-safewrite -- mcp-server-memory`. Keys and the log are scoped by that name, and `--name` sets it. A unique index in SQLite over the rows that hold a key decides which call runs. The first match gives the key:
 
 | Source | Where it comes from | Expires |
 |---|---|---|
-| caller | `idempotency_key` in the call | no |
 | unique | a digest of the arguments named in `unique` | no |
+| caller | `idempotency_key` in the call | after `keyWindow`, default 24 hours (`"forever"` allowed) |
 | auto | a digest of the whole argument object | after `dedupeWindow`, default 10 minutes |
 
 The automatic key is skipped for tools whose name starts with a read word (`get`, `list`, `read`, `search`, `find`, `query`, `fetch`, `show`, `describe`, `check`, `count`, `status`, `view`, `lookup`, `whoami`, `ping`, `echo`). For `unique`, a number and its text are the same value, and a missing or empty argument means no key is made.
@@ -52,13 +52,13 @@ The automatic key is skipped for tools whose name starts with a read word (`get`
 - A person rejected the approval, or it expired.
 - The write was undone.
 - An `unknown` row was resolved as `did_not_happen`, or its `lookup` found nothing.
-- An automatic key's window passed.
+- An automatic key's window passed (`dedupeWindow`), or a caller key's window passed (`keyWindow`).
 
 ## A repeat call
 
 | The key's row is | The repeat gets |
 |---|---|
-| `ok`, same arguments | The stored result with a note that it was replayed |
+| `ok`, same arguments | The stored result with a note that nothing was sent and how old the first call is |
 | any, different arguments | A refusal that names the earlier write |
 | `running` | It waits for the first call and gets the same result |
 | `pending` or `approved` | It joins the same approval request |
@@ -84,4 +84,6 @@ Tool names are unchanged when unique. If two servers have a tool with the same n
 
 ## Other traffic
 
-Resources and prompts are passed through (list, read, get). Subscriptions are not. Progress notifications from upstream are forwarded. Write results get one extra text block at the end with the write id and whether undo is available. `notes: false` turns that off. Structured content is never changed.
+Resources and prompts are passed through (list, read, get). Subscriptions are not. Progress notifications from upstream are forwarded. Write results get one extra text block at the end with the write id and whether undo is available. `notes: false` turns that off for fresh writes. A replay always carries its note.
+
+When a write result has structured content, a copy of it gains one key, `mcp_safewrite`, an object with `note`, `write_id`, `replayed` and `undo_available`. Some clients show the model only the structured content and drop the text blocks, so the note has to be there too. With `notes: false` the key is added on replays and left out on fresh writes.

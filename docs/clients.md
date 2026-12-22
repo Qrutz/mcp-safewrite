@@ -2,7 +2,7 @@
 
 mcp-safewrite is a stdio MCP server. Every client below starts it the same way: `npx -y mcp-safewrite` followed by either `--` and the upstream server command, or `--config` and a config file path.
 
-Tested end to end with Claude Code. The other three use the same stdio launch and are documented from their own docs.
+Tested end to end with Claude Code 2.1.346. Claude Desktop, Cursor and Codex use the same stdio launch; their configs were checked offline (the launch command, both protocol versions, tool names and schemas), not inside the apps.
 
 Use an absolute path for `--config`. Clients start servers from different working directories.
 
@@ -26,6 +26,10 @@ Or edit `.mcp.json` by hand:
   }
 }
 ```
+
+Claude Code asks you to approve a project `.mcp.json` the first time you run `claude` in that project. Headless runs (`claude -p`) need `--mcp-config .mcp.json`.
+
+Claude Code shows the model only the structured content of a result when it has one. The proxy puts its note there as well, under the key `mcp_safewrite`.
 
 Tools appear as `mcp__memory__<tool>`. The proxy's own tools appear as `mcp__memory__recent_writes` and so on.
 
