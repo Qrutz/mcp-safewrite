@@ -1,0 +1,129 @@
+# Configuration
+
+mcp-safewrite runs without a config file when you put it in front of one stdio server:
+
+```sh
+npx -y mcp-safewrite -- <the command you already run>
+```
+
+For more than one server, declared keys, undo, lookup or approval, write one JSON file and start the proxy with it:
+
+```sh
+npx -y mcp-safewrite --config /absolute/path/to/safewrite.json
+```
+
+The file is JSON with comments allowed. Unknown fields are an error that names the field and suggests the closest known name.
+
+## Top level
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `servers` | object | required | Upstream servers by name. `mcpServers` is accepted as an alias. |
+| `state` | string | `~/.mcp-safewrite` | Directory of the SQLite file. A relative path is relative to the config file. |
+| `retention` | string | `"30d"` | How long arguments and results are kept. `"forever"` keeps them. |
+| `dedupeWindow` | number or duration | `"10m"` | The identical-call window for every server. `0` turns it off. |
+| `approval.wait` | number or duration | `"45s"` | How long one call waits for a decision before it answers "still pending". |
+| `approval.timeout` | number or duration | `"10m"` | When a pending request expires. |
+| `notes` | boolean | `true` | Add a text block with the write id to each write result. |
+
+A duration is a number of milliseconds or a string like `"1500ms"`, `"90s"`, `"5m"`, `"2h"`, `"30d"`.
+
+```jsonc
+{ "servers": { /* ... */ }, "retention": "7d", "dedupeWindow": "2m", "approval": { "wait": "30s", "timeout": "1h" }, "notes": true }
+```
+
+## Server fields
+
+A server has either `command` (stdio) or `url` (streamable HTTP).
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `command` | string | | Program to start. |
+| `args` | string[] | `[]` | Its arguments. |
+| `env` | object | | Environment variables for it. |
+| `cwd` | string | | Its working directory. |
+| `url` | string | | Streamable HTTP endpoint. If it fails with a 4xx on connect, legacy SSE is tried once. |
+| `headers` | object | | HTTP headers, for example a static token. |
+| `preset` | string or `false` | detect | A shipped preset by name, or `false` for none. |
+| `reads` | string[] | | Globs of tool names that are reads. |
+| `writes` | string[] | | Globs of tool names that are writes. Wins over annotations and presets. |
+| `trustAnnotations` | boolean | `true` | `false` ignores `readOnlyHint`. |
+| `approve` | `"writes"` or `false` | `false` | `"writes"` holds every write on this server for a person. |
+| `inject` | boolean | `true` | `false` does not add `idempotency_key` and `dry_run` to tool schemas. |
+| `dedupeWindow` | number or duration | top level | Identical-call window for this server. |
+| `timeout` | number or duration | `5m` writes, `60s` reads | How long to wait for an upstream answer. |
+| `tools` | object | | Per tool settings, by upstream tool name. |
+
+```jsonc
+"billing": {
+  "command": "npx", "args": ["-y", "billing-mcp"],
+  "env": { "BILLING_KEY": "${BILLING_KEY}" },
+  "reads": ["get_*", "list_*"],
+  "approve": "writes"
+}
+```
+
+## Tool fields
+
+| Field | Type | Meaning | Example |
+|---|---|---|---|
+| `kind` | `"read"` or `"write"` | Overrides classification. | `"kind": "read"` |
+| `unique` | string[] | Argument names, dot paths allowed, whose values make the key. | `"unique": ["order_id"]` |
+| `approve` | boolean | Wait for a person before sending. | `"approve": true` |
+| `dryRun` | object | The upstream's own dry run. | `{"arg": "dry_run", "value": true}` or `{"tool": "validate_invoice", "args": {...}}` |
+| `undo` | object or `false` | The inverse. | `{"tool": "void_invoice", "args": {"id": "$result.id"}}` |
+| `stays` | string[] | What stays after this write. Shown when undo is refused. | `["The email was delivered to $args.to."]` |
+| `lookup` | object | A read that tells whether a lost write happened. | `{"tool": "find_invoice", "args": {"order_id": "$args.order_id"}, "found": "$lookup.id"}` |
+| `redact` | string[] | Extra argument names whose values never reach disk. | `["iban"]` |
+| `timeout` | number or duration | Upstream answer timeout for this tool. | `"90s"` |
+| `dedupeWindow` | number or duration | Identical-call window for this tool. `0` is off. | `0` |
+| `note` | string | One sentence added to the tool description the agent sees. | `"Use the order id as idempotency_key."` |
+
+`undo` has three forms:
+
+```jsonc
+"undo": false
+"undo": { "tool": "void_invoice", "args": { "id": "$result.id" } }
+"undo": { "restore": {
+  "read":  { "tool": "get_setting", "args": { "name": "$args.name" } },
+  "write": { "tool": "set_setting", "args": { "name": "$args.name", "value": "$prior.value" } }
+} }
+```
+
+A config entry for a tool that does not exist upstream is a warning on stderr, not an error.
+
+## Environment references
+
+Any string in the config can contain `${VAR}`. It is replaced with the variable from the proxy's own environment. A missing variable stops startup with a message that names it. Use this for every secret.
+
+```jsonc
+"headers": { "Authorization": "Bearer ${CRM_TOKEN}" }
+```
+
+## Template references
+
+`undo`, `lookup`, native `dryRun` tool calls and `stays` take templates. A template is any JSON value. A string that is a reference is replaced by the value it points to. Paths use dots, and numbers index arrays.
+
+| Reference | Value | Available in |
+|---|---|---|
+| `$args` | The original arguments, without the proxy's own | all |
+| `$result` | The structured result, or the first text block parsed as JSON | `undo` |
+| `$result_text` | The text of the result | `undo` |
+| `$prior` | The value read before the write (restore undo only) | `undo.restore.write` |
+| `$lookup` | The lookup tool's result | `lookup.found` |
+
+Examples: `"$args.order_id"`, `"$result.id"`, `"$result.items.0.id"`, `"$prior.status"`, `"$lookup.invoices.0"`.
+
+A reference that cannot be resolved refuses the undo and names it.
+
+## Classification
+
+For each tool, first match wins: the tool's `kind`, then the server's `reads` and `writes`, then a preset, then `readOnlyHint: true`, otherwise write.
+
+## State, retention and redaction
+
+- The SQLite file is `state.db` in the state directory. The directory is created with mode 0700 and the file with mode 0600. Order: the `--state` flag, then `state` in the config, then `MCP_SAFEWRITE_HOME`, then `~/.mcp-safewrite`.
+- After `retention`, arguments and results are deleted. Rows with a caller key or a `unique` key keep the key and its digest, so the rule still holds. Rows with an automatic key or no key are deleted whole.
+- Before anything is written to disk, values are redacted: values under names that look secret (`password`, `secret`, `token`, `api_key`, `authorization`, `credential`, `private_key`, `cvv`, `card_number` and similar), bearer and basic credentials, common API key shapes, private key blocks, credentials in URLs and payment card numbers. `redact` adds names per tool.
+- Redaction misses secrets that look like ordinary words under ordinary names. Add those names to `redact`.
+- Results over 256 KB are stored cut. Images and audio are stored as type, size and digest.
