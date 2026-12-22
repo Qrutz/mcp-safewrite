@@ -6,7 +6,7 @@ The agent called a write tool. The client said it timed out, or the connection d
 
 - Each client has its own tool timeout. The server keeps working after the client gives up.
 - Since the 2026-07-28 spec revision, a broken stream loses the request. There is no way to resume and read the answer.
-- When the client cancels, most servers keep going. The answer is thrown away.
+- A server that gets a cancel may already have done the work. Its answer is thrown away.
 - A server process that crashes mid-call takes the answer with it.
 
 ## What the proxy does

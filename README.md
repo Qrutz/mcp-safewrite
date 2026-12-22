@@ -242,7 +242,7 @@ If an upstream tool has the same name as one of these, the upstream tool is expo
 - An approved call whose arguments held redacted values can only be sent by the proxy process that received it. If that process stopped before the approval, the call fails with a sentence that says so, and nothing is sent.
 - Approval is a seat belt. `approve` and `reject` refuse to run without a terminal, but an agent with a shell can pass `--force`. Do not rely on it against an agent that has shell access and wants to get around it.
 - Upstream servers that need an OAuth sign-in are refused with an explanation. Use a static token header if the server offers one, or run an OAuth bridge such as `mcp-remote` as a stdio upstream.
-- Upstream servers that ask the user for input in the middle of a call (elicitation) are not supported through the proxy.
+- Upstream servers that ask the user for input in the middle of a call (elicitation, sampling or roots) are not supported. The call ends with an error that says so.
 - Secrets are redacted before they reach disk. A replayed result is the stored, redacted copy, so it can differ from the original. Results over 256 KB are stored cut, and images and audio are stored as size and digest only. A replay says what is missing.
 - The log is on one machine. Two proxies on the same machine share it. Two machines do not.
 - The client side is stdio only. There is no HTTP listener for agents.
