@@ -40,7 +40,13 @@ The file is JSON with comments allowed. Unknown fields are an error that names t
 A duration is a number of milliseconds or a string like `"1500ms"`, `"90s"`, `"5m"`, `"2h"`, `"30d"`.
 
 ```jsonc
-{ "servers": { /* ... */ }, "retention": "7d", "dedupeWindow": "2m", "approval": { "wait": "30s", "timeout": "1h" }, "notes": true }
+{
+  "servers": { "memory": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-memory"] } },
+  "retention": "7d",
+  "dedupeWindow": "2m",
+  "approval": { "wait": "30s", "timeout": "1h" },
+  "notes": true
+}
 ```
 
 ## Server fields
@@ -126,17 +132,27 @@ In the zero-config form (`-- <command>`), arguments are passed as given. Your sh
 
 Templates come only from the config and presets. Arguments sent by the agent are never read as templates.
 
-| Reference | Value | Available in |
-|---|---|---|
-| `$args` | The original arguments, without the proxy's own | all |
-| `$result` | The structured result, or the first text block parsed as JSON | `undo` |
-| `$result_text` | The text of the result | `undo` |
-| `$prior` | The value read before the write (restore undo only) | `undo.restore.write` |
-| `$lookup` | The lookup tool's result | `lookup.found` |
+| Reference | Value |
+|---|---|
+| `$args` | The original arguments, without the proxy's own. For undo and `stays`, the stored (redacted) copy. |
+| `$result` | The structured content of the result, or else its first text block. A path into the text reads it as JSON. |
+| `$result_text` | The first text block of the result. |
+| `$prior` | What `undo.restore.read` returned before the write, in the same form as `$result`. |
+| `$lookup` | What the lookup tool returned, in the same form as `$result`. |
+
+Which references each template can use:
+
+| Template | References |
+|---|---|
+| `undo.args`, `undo.restore.write.args`, `stays` | `$args`, `$result`, `$result_text`, `$prior` |
+| `undo.restore.read.args` | `$args` |
+| `lookup.args` | `$args` |
+| `lookup.found` | `$lookup`, `$args` |
+| `dryRun.args` (tool form) | `$args`. Default: the call's own arguments. |
 
 Examples: `"$args.order_id"`, `"$result.id"`, `"$result.items.0.id"`, `"$prior.status"`, `"$lookup.invoices.0"`.
 
-A reference that cannot be resolved refuses the undo and names it. It never becomes an empty string. A reference to a value that was redacted or cut in the log is also reported.
+A reference that cannot be resolved refuses the undo and names it. It never becomes an empty string. An undo that needs a value that was redacted or cut in the log is refused and names it too. In a `stays` sentence, a reference that does not resolve is left as written.
 
 ## How settings combine
 

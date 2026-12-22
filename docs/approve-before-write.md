@@ -61,7 +61,7 @@ npx mcp-safewrite reject w_3kd9x2ab --reason "wrong amount"
 npx mcp-safewrite ui
 ```
 
-It prints a local address with a secret token in it. Open it in a browser on the same computer. No browser is opened for you. `--port N` picks the port.
+It prints a local address with a secret token in it. Open it in a browser on the same computer. No browser is opened for you. It listens on 127.0.0.1, port 4477 by default. `--port N` picks another.
 
 ## What this does not cover
 
