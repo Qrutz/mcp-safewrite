@@ -57,6 +57,7 @@ const SERVER_FIELDS = [
   "trustAnnotations",
   "approve",
   "inject",
+  "scope",
   "dedupeWindow",
   "keyWindow",
   "timeout",
@@ -241,6 +242,7 @@ function parseServer(
     else problems.add(where, `"approve" must be "writes" (every write waits for a person) or false, got ${describeType(s["approve"])}.`);
   }
   if (s["inject"] !== undefined && checkBoolean(s["inject"], "inject", where, problems)) out.inject = s["inject"] as boolean;
+  if (s["scope"] !== undefined && checkString(s["scope"], "scope", where, problems)) out.scope = s["scope"] as string;
   if (s["dedupeWindow"] !== undefined && checkDuration(s["dedupeWindow"], "dedupeWindow", where, problems)) {
     out.dedupeWindow = s["dedupeWindow"] as number | string;
   }

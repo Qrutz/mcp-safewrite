@@ -81,6 +81,8 @@ export function deriveKey(o: {
   callerKey: unknown;
   argsHash: string;
   secret: string;
+  /** The tool's own `redact` names. A value under one of them never shows in the key label. */
+  redact?: string[] | undefined;
 }): KeyOutcome {
   // The caller's key is checked first so a bad one is refused whatever rule applies.
   let caller: DerivedKey | null = null;
@@ -122,7 +124,14 @@ export function deriveKey(o: {
       const label = pairs
         .map(([path, text]) => {
           const leaf = path.split(".").pop() ?? path;
-          const hidden = redactValue({ [leaf]: text }).changed;
+          // The label reaches disk, the approver and the agent. A value the redaction rules
+          // would hide, by the name of its argument or by its shape, is not put in it.
+          const names = (o.redact ?? []).map((n) => n.toLowerCase());
+          const hidden =
+            names.includes(path.toLowerCase()) ||
+            names.includes(leaf.toLowerCase()) ||
+            redactValue({ [leaf]: text }, o.redact).changed ||
+            redactValue({ [leaf]: getPath(o.args, path) }, o.redact).changed;
           const shown = text.length > 80 ? `${text.slice(0, 77)}...` : text;
           return hidden ? `${path} (hidden)` : `${path} ${JSON.stringify(shown)}`;
         })

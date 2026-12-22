@@ -17,6 +17,7 @@ export const CUT_MARK = "[cut by mcp-safewrite";
 /** True when a stored value holds a redaction or cut marker somewhere inside it. */
 export function holdsMarker(value: unknown): boolean {
   if (typeof value === "string") return value.includes(REDACTED) || value.includes(CUT_MARK) || value.includes("[redacted card]");
+  if (typeof value === "number") return false;
   if (Array.isArray(value)) return value.some(holdsMarker);
   if (value && typeof value === "object") return Object.values(value).some(holdsMarker);
   return false;
@@ -24,7 +25,11 @@ export function holdsMarker(value: unknown): boolean {
 
 /** Names whose value is hidden whatever its type. */
 const ALWAYS = /(^|_)(cvv2?|cvc2?|card_?number|cardnumber|pan|ssn|pin|pin_?code|security_?code|passcode)($|_)/;
-/** Names whose value is hidden when it is a string, an object or an array (a number such as max_tokens stays). */
+/**
+ * Names whose value is hidden whatever its type: text, number, object or array. Two
+ * things stay: true and false, which are flags, and names on the NOT_SECRET list such
+ * as max_tokens.
+ */
 const SECRETISH =
   /pass(word|wd|phrase)?($|_)|secret|token|api_?key|apikey|access_?key|authorization|(^|_)auth($|_)|credential|private_?key|privatekey|client_?key|signing_?key|encryption_?key|session_?id|sessionid|cookie|signature|bearer|otp($|_)|(^|_)pwd($|_)/;
 /** Names that contain "token" and are not secrets. */
@@ -87,18 +92,46 @@ const PATTERNS: Array<[RegExp, string]> = [
   ],
 ];
 
-/** 15 or 16 digits in a row, or card-style groups (4-4-4-4, 4-6-5, 4-4-4-4-3), starting with 2 to 6. */
-const CARD = /(?<![0-9A-Za-z.])[2-6](?:\d{14,15}|\d{3}[ -]\d{4}[ -]\d{4}[ -]\d{4}(?:[ -]\d{1,3})?|\d{3}[ -]\d{6}[ -]\d{5})(?![0-9A-Za-z])/g;
+/** 13 to 19 digits in a row, or card-style groups (4-4-4-4, 4-6-5, 4-4-4-4-3), starting with 2 to 6. A match counts when it passes the Luhn check. */
+const CARD = /(?<![0-9A-Za-z.])[2-6](?:\d{12,18}|\d{3}[ -]\d{4}[ -]\d{4}[ -]\d{4}(?:[ -]\d{1,3})?|\d{3}[ -]\d{6}[ -]\d{5})(?![0-9A-Za-z])/g;
+export const REDACTED_CARD = "[redacted card]";
+
+/** True for a whole number that reads as a payment card number: 13 to 19 digits, first digit 2 to 6, Luhn holds. */
+function isCardNumber(n: number): boolean {
+  if (!Number.isInteger(n) || n < 2e12) return false;
+  const digits = n.toLocaleString("fullwide", { useGrouping: false });
+  return /^[2-6]\d{12,18}$/.test(digits) && luhn(digits);
+}
+
+/**
+ * `name: value`, `name=value` and `"name": "value"` inside any text, for example a
+ * result that is prose followed by JSON. The value is hidden when the name looks secret.
+ * The parts are bounded, so a long string costs linear time.
+ */
+const NAMED = /(["']?)([A-Za-z_][A-Za-z0-9_.-]{1,48})\1(\s{0,4}[:=]\s{0,4})("(?:[^"\\\n]|\\.){0,4096}"|'[^'\n]{0,4096}'|[^\s,;&"'{}[\]()<>]{1,4096})/g;
+
+function redactNamed(input: string, extra: Set<string>): string {
+  if (!/[:=]/.test(input)) return input;
+  return input.replace(NAMED, (m: string, q: string, name: string, sep: string, value: string) => {
+    if (nameVerdict(name, extra) === "no") return m;
+    const bare = value.replace(/^["']|["']$/g, "");
+    if (bare === "" || bare === REDACTED || bare === "true" || bare === "false" || bare === "null") return m;
+    const quote = value.startsWith('"') ? '"' : value.startsWith("'") ? "'" : "";
+    return `${q}${name}${q}${sep}${quote}${REDACTED}${quote}`;
+  });
+}
+
+const NO_EXTRA = new Set<string>();
 
 /** Redacts secret-looking parts of one string. */
-export function redactText(input: string): string {
+export function redactText(input: string, extra: Set<string> = NO_EXTRA): string {
   let s = input;
   for (const [re, to] of PATTERNS) s = s.replace(re, to);
   s = s.replace(CARD, (m) => {
     const digits = m.replace(/[ -]/g, "");
-    return digits.length >= 13 && digits.length <= 19 && luhn(digits) ? "[redacted card]" : m;
+    return digits.length >= 13 && digits.length <= 19 && luhn(digits) ? REDACTED_CARD : m;
   });
-  return s;
+  return redactNamed(s, extra);
 }
 
 interface Walk {
@@ -124,13 +157,25 @@ function redactString(input: string, w: Walk, depth: number): string {
       /* not JSON, fall through */
     }
   }
-  const out = redactText(input);
+  const out = redactText(input, w.extra);
   if (out !== input) w.changed = true;
   return out;
 }
 
+/** Sets an own property, also for the name "__proto__", which plain assignment would take as the prototype. */
+function setOwn(out: Record<string, unknown>, k: string, v: unknown): void {
+  if (k === "__proto__") Object.defineProperty(out, k, { value: v, enumerable: true, writable: true, configurable: true });
+  else out[k] = v;
+}
+
 function walk(value: unknown, w: Walk, depth: number, path: string): unknown {
   if (typeof value === "string") return redactString(value, w, depth);
+  if (typeof value === "number") {
+    // A card number sent as a JSON number.
+    if (!isCardNumber(value)) return value;
+    w.changed = true;
+    return REDACTED_CARD;
+  }
   if (Array.isArray(value)) return value.map((v) => walk(v, w, depth, path));
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
@@ -139,11 +184,11 @@ function walk(value: unknown, w: Walk, depth: number, path: string): unknown {
       const verdict = w.extra.has(childPath.toLowerCase()) ? "always" : nameVerdict(k, w.extra);
       const hide =
         (verdict === "always" && v !== null && v !== undefined) ||
-        (verdict === "secretish" && (typeof v === "string" ? v !== "" : v !== null && typeof v === "object"));
+        (verdict === "secretish" && v !== null && v !== undefined && v !== "" && typeof v !== "boolean");
       if (hide) {
         if (v !== REDACTED) w.changed = true;
-        out[k] = REDACTED;
-      } else out[k] = walk(v, w, depth, childPath);
+        setOwn(out, k, REDACTED);
+      } else setOwn(out, k, walk(v, w, depth, childPath));
     }
     return out;
   }

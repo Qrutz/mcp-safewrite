@@ -6,7 +6,7 @@
  * back depends on the row: a fresh result, a replay, a wait, or a refusal in words.
  */
 import type { CallRequest, Core, CoreOptions, OwnTool, ToolPolicy, ToolResult, UndoRequest, UpstreamCallOptions } from "../types.js";
-import { DEFAULTS, DRY_RUN_ARG, KEY_ARG, UpstreamError } from "../types.js";
+import { DEFAULTS, DRY_RUN_ALIAS, DRY_RUN_ARG, KEY_ARG, UpstreamError } from "../types.js";
 import { dryRunCall } from "./dryrun.js";
 import { deriveKey, digest, digestInput, type DerivedKey } from "./keys.js";
 import { META_KEY, ago, iso, refuse, resultText, say, short, span, when, withNote } from "./messages.js";
@@ -14,7 +14,7 @@ import { buildOwnTools } from "./own-tools.js";
 import { describeMissing, storeArgs, storeSnapshot } from "./redact.js";
 import { SqliteStore, newInstanceId, type WriteRow } from "./store.js";
 import { resolveTemplate, resultData, resultIsEmpty } from "./template.js";
-import { checkRestoreStill, runUndo, undoAnswer, undoAvailability } from "./undo.js";
+import { canonical, checkRestoreStill, runUndo, undoAnswer, undoAvailability } from "./undo.js";
 
 /** A write call after the proxy's own two arguments were taken out. */
 export interface ParsedCall {
@@ -98,6 +98,9 @@ export class Engine {
   private readonly timers = new Set<ReturnType<typeof setInterval>>();
   private readonly sleepers = new Set<() => void>();
   private tools: OwnTool[] | undefined;
+  /** Outcomes the log could not take (disk full, file locked). Kept for waiters and tried again. */
+  private readonly unrecorded = new Map<string, { outcome: SendOutcome; finish: Parameters<SqliteStore["finish"]>[2] }>();
+  private readonly scopes = new Map<string, { id: string; label: string }>();
 
   constructor(opts: CoreOptions) {
     this.opts = opts;
@@ -109,7 +112,14 @@ export class Engine {
     // Rows left running by a proxy that is gone become unknown. Pending rows past their time expire.
     this.store.sweep();
     this.safely(() => this.store.prune());
-    const beat = setInterval(() => this.safely(() => this.store.heartbeat(this.instance)), DEFAULTS.heartbeatMs);
+    const beat = setInterval(
+      () =>
+        this.safely(() => {
+          this.store.beat(this.instance);
+          this.flushUnrecorded();
+        }),
+      DEFAULTS.heartbeatMs,
+    );
     beat.unref();
     this.timers.add(beat);
     const tidy = setInterval(
@@ -189,10 +199,48 @@ export class Engine {
     return `Server "${server}" has no tool named "${tool}" right now. Nothing was sent.`;
   }
 
+  // ---------------------------------------------------------------------------
+  // Scopes
+  // ---------------------------------------------------------------------------
+
+  /**
+   * The scope of a server: a short HMAC of its label (the server name plus where it is
+   * configured). Keys hold inside one scope, so two projects that share the state
+   * directory and a server name do not answer each other's calls.
+   */
+  scopeOf(server: string): { id: string; label: string } {
+    const label = this.policies.scope?.(server) ?? server;
+    const have = this.scopes.get(server);
+    if (have && have.label === label) return have;
+    const made = { id: digest(this.store.secret, ["scope", label]).slice(0, 16), label };
+    this.scopes.set(server, made);
+    return made;
+  }
+
+  /** The scopes of every server this proxy has. */
+  ownScopes(): string[] {
+    return [...new Set(this.policies.servers().map((s) => this.scopeOf(s).id))];
+  }
+
+  /** True when a row belongs to this proxy: one of its scopes, or a row from before scopes for one of its servers. */
+  inScope(row: WriteRow): boolean {
+    if (row.scope === "") return true;
+    return this.ownScopes().includes(row.scope);
+  }
+
+  /** A row by id, when this proxy may see it. */
+  ownRow(id: string): WriteRow | undefined {
+    const row = this.store.getRow(id);
+    return row && this.inScope(row) ? row : undefined;
+  }
+
   /** Reads are forwarded as they are, stop when the client stops, and are not logged. */
   private callRead(req: CallRequest, policy: ToolPolicy, args: Record<string, unknown>): Promise<ToolResult> | ToolResult {
     if (!policy.upstreamHasDryRun && Object.prototype.hasOwnProperty.call(args, DRY_RUN_ARG) && parseFlag(args[DRY_RUN_ARG]) !== false) {
       return refuse(`"${req.tool}" is a read tool. A read changes nothing, so there is nothing to preview. Call it without ${DRY_RUN_ARG}.`);
+    }
+    if (!policy.upstreamHasCamelDryRun && Object.prototype.hasOwnProperty.call(args, DRY_RUN_ALIAS) && parseFlag(args[DRY_RUN_ALIAS]) !== false) {
+      return refuse(`"${req.tool}" is a read tool. A read changes nothing, so there is nothing to preview. Call it without ${DRY_RUN_ALIAS}.`);
     }
     const o: UpstreamCallOptions = { timeoutMs: policy.timeoutMs };
     if (req.clientSignal) o.signal = req.clientSignal;
@@ -202,11 +250,19 @@ export class Engine {
 
   /** Takes idempotency_key and dry_run out of the arguments and works out the key. */
   parse(policy: ToolPolicy, args: Record<string, unknown>): ParsedCall | { refused: string } {
-    const flag = parseFlag(args[DRY_RUN_ARG]);
+    let flag = parseFlag(args[DRY_RUN_ARG]);
     if (flag === "bad") return { refused: `${DRY_RUN_ARG} must be true or false. Nothing was sent.` };
     const baseArgs: Record<string, unknown> = { ...args };
     delete baseArgs[KEY_ARG];
     delete baseArgs[DRY_RUN_ARG];
+    // Models often write dryRun. When the upstream tool has no argument of that name, it
+    // can only be meant for the proxy: it is taken out and read as dry_run.
+    if (!policy.upstreamHasCamelDryRun && Object.prototype.hasOwnProperty.call(args, DRY_RUN_ALIAS)) {
+      const alias = parseFlag(args[DRY_RUN_ALIAS]);
+      if (alias === "bad") return { refused: `${DRY_RUN_ALIAS} is read as ${DRY_RUN_ARG} and must be true or false. Nothing was sent.` };
+      delete baseArgs[DRY_RUN_ALIAS];
+      if (alias) flag = true;
+    }
     const forwardArgs: Record<string, unknown> = { ...baseArgs };
     // The upstream tool has its own idempotency_key: the value is our key and it is also forwarded.
     if (policy.upstreamHasIdempotencyKey && args[KEY_ARG] !== undefined) forwardArgs[KEY_ARG] = args[KEY_ARG];
@@ -215,7 +271,7 @@ export class Engine {
     // native dry-run path.
     if (policy.upstreamHasDryRun && !policy.dryRun && args[DRY_RUN_ARG] !== undefined && flag === false) forwardArgs[DRY_RUN_ARG] = args[DRY_RUN_ARG];
     const argsHash = digest(this.store.secret, digestInput(baseArgs, policy.unique));
-    const k = deriveKey({ policy, args: baseArgs, callerKey: args[KEY_ARG], argsHash, secret: this.store.secret });
+    const k = deriveKey({ policy, args: baseArgs, callerKey: args[KEY_ARG], argsHash, secret: this.store.secret, redact: policy.redact });
     if (!k.ok) return { refused: k.refused };
     return { baseArgs, forwardArgs, dryRun: flag, argsHash, key: k.key };
   }
@@ -230,6 +286,7 @@ export class Engine {
     if (parsed.dryRun) return dryRunCall(this, policy, parsed, req.clientSignal);
 
     const stored = storeArgs(parsed.forwardArgs, policy.redact);
+    const scope = this.scopeOf(policy.server);
     let failedHolders = 0;
     for (let round = 0; round < MAX_ROUNDS; round++) {
       if (this.closed) return refuse("The proxy is shutting down. Nothing was sent. Send the call again when it is back.");
@@ -245,6 +302,8 @@ export class Engine {
           key: parsed.key,
           approvalExpiresAt: policy.approve ? this.now() + this.opts.approvalTimeoutMs : null,
           instance: this.instance,
+          scope: scope.id,
+          scopeLabel: scope.label,
         },
         policy.dedupeWindowMs,
         policy.keyWindowMs,
@@ -267,6 +326,9 @@ export class Engine {
         case "ok":
           return this.replay(holder, policy);
         case "running": {
+          // The answer came and the log could not take it: this process still knows it.
+          const kept = this.unrecorded.get(holder.id);
+          if (kept) return this.answerSent(kept.outcome);
           const waited = await this.waitRunning(holder, policy, req.clientSignal);
           if (waited === "cancelled") {
             return say(`The client stopped waiting. Write ${holder.id} is still being sent by an earlier identical call. Nothing more was sent. Call recent_writes to see how it ended.`, {
@@ -293,6 +355,13 @@ export class Engine {
           return this.approvalAnswer(holder.id, { joined: true });
         }
         case "unknown": {
+          // Another process called this row lost while this process is still waiting for
+          // its answer. The answer decides, not a lookup.
+          if (this.inflight.has(holder.id)) {
+            const waited = await this.waitRunning(holder, policy, req.clientSignal);
+            if (waited === "settled") continue;
+            return say(`Write ${holder.id} is still being sent by an earlier identical call. Nothing more was sent. Call recent_writes to see how it ends.`, { id: holder.id, status: "running" });
+          }
           const settled = await this.settleUnknown(holder, policy, parsed.forwardArgs);
           if (settled === "retry") continue;
           return settled;
@@ -355,9 +424,52 @@ export class Engine {
     }
   }
 
-  private record(row: WriteRow, o: Parameters<SqliteStore["finish"]>[2]): WriteRow {
+  /**
+   * Writes how a sent call ended. The upstream has answered by now, so this must not be
+   * lost to one bad moment of the disk: it is tried a few times with a pause. If the log
+   * still does not take it, the outcome is kept in memory for this call and for callers
+   * that wait on it, said loudly on stderr, and tried again on every heartbeat.
+   */
+  private async record(row: WriteRow, o: Parameters<SqliteStore["finish"]>[2], live?: ToolResult): Promise<WriteRow> {
     if (this.store.db.closed) return row;
-    return this.store.finish(row.id, this.instance, o) ?? row;
+    let last: unknown;
+    for (const pause of [0, 50, 250, 1000]) {
+      if (pause > 0) await this.sleep(pause, { background: true });
+      if (this.store.db.closed) break;
+      try {
+        return this.store.finish(row.id, this.instance, o) ?? row;
+      } catch (e) {
+        last = e;
+      }
+    }
+    const why = sentence(errorText(last));
+    const said =
+      o.status === "ok" ? "The upstream answered without error" : o.status === "failed" ? "The call failed" : "The call was sent and no answer came back";
+    this.log(
+      `WRITE NOT LOGGED. Write ${row.id} (${row.tool} on ${row.server}): ${said}, and the log could not record it: ${why} The proxy keeps the outcome in memory and tries again. If the proxy stops first, the log will show this write as unknown.`,
+    );
+    const kept: WriteRow = {
+      ...row,
+      status: o.status,
+      finishedAt: this.now(),
+      holdsKey: o.status === "failed" ? false : row.holdsKey,
+      detail: `${o.detail ? `${sentence(o.detail)} ` : ""}The log could not record this outcome: ${why} It is kept in the proxy's memory only.`,
+    };
+    this.unrecorded.set(row.id, { outcome: { row: kept, ...(live ? { live } : {}) }, finish: o });
+    return kept;
+  }
+
+  /** Tries again to write outcomes the log did not take. */
+  private flushUnrecorded(): void {
+    for (const [id, kept] of [...this.unrecorded]) {
+      try {
+        this.store.finish(id, this.instance, kept.finish);
+        this.unrecorded.delete(id);
+        this.log(`write ${id} is now recorded in the log.`);
+      } catch {
+        /* still failing: the next tick tries again */
+      }
+    }
   }
 
   private async doSend(
@@ -374,7 +486,7 @@ export class Engine {
       // A restore-style undo that waited (for approval, or across a restart) checks once more
       // that nothing else changed the value.
       const problem = await checkRestoreStill(this, row.undoes);
-      if (problem) return { row: this.record(row, { status: "failed", detail: `The undo was not sent. ${problem}` }) };
+      if (problem) return { row: await this.record(row, { status: "failed", detail: `The undo was not sent. ${problem}` }) };
     }
 
     const restore = row.kind === "call" && policy && isObject(policy.undo) && "restore" in policy.undo ? policy.undo.restore : undefined;
@@ -405,28 +517,32 @@ export class Engine {
             return { row: back };
           }
         }
-        return { row: this.record(row, { status: "failed", detail: `The call was not sent: ${msg}` }) };
+        return { row: await this.record(row, { status: "failed", detail: `The call was not sent: ${msg}` }) };
       }
       if (phase === "answered") {
-        return { row: this.record(row, { status: "failed", detail: `The upstream refused the call: ${msg} A failed call may still have done part of its work.` }) };
+        return { row: await this.record(row, { status: "failed", detail: `The upstream refused the call: ${msg} A failed call may still have done part of its work.` }) };
       }
       // "no_answer", and any error we cannot place: the call may have left.
-      return { row: this.record(row, { status: "unknown", detail: `The call was sent and no answer came back: ${msg}` }) };
+      return { row: await this.record(row, { status: "unknown", detail: `The call was sent and no answer came back: ${msg}` }) };
     }
     if (!isObject(result)) result = { content: [] };
     if (!Array.isArray(result.content)) result = { ...result, content: [] };
 
     if (result.isError === true) {
-      const recorded = this.record(row, {
-        status: "failed",
+      const recorded = await this.record(
+        row,
+        {
+          status: "failed",
+          result,
+          detail: "The upstream tool answered with an error. A failed call may still have done part of its work.",
+          ...(redact ? { redact } : {}),
+        },
         result,
-        detail: "The upstream tool answered with an error. A failed call may still have done part of its work.",
-        ...(redact ? { redact } : {}),
-      });
+      );
       return { row: recorded, live: result };
     }
-    let recorded = this.record(row, { status: "ok", result, ...(redact ? { redact } : {}) });
-    if (restore && recorded.status === "ok") {
+    let recorded = await this.record(row, { status: "ok", result, ...(redact ? { redact } : {}) }, result);
+    if (restore && recorded.status === "ok" && !this.unrecorded.has(row.id)) {
       await this.captureAfter(row, args, restore.read, redact);
       recorded = this.currentRow(recorded);
     }
@@ -461,7 +577,7 @@ export class Engine {
   private async captureAfter(row: WriteRow, args: Record<string, unknown>, read: { tool: string; args?: unknown }, redact: string[] | undefined): Promise<void> {
     const snap = await this.snapshot(row.server, read, args);
     if (this.store.db.closed || "note" in snap) return;
-    this.store.setAfter(row.id, storeSnapshot(snap.value, redact).value, digest(this.store.secret, snap.value));
+    this.store.setAfter(row.id, storeSnapshot(snap.value, redact).value, digest(this.store.secret, canonical(snap.value)));
   }
 
   /** Waits for a running call of an identical request: in this process by its promise, otherwise by polling the row. */
@@ -547,6 +663,18 @@ export class Engine {
       const row = this.store.getRow(holder.id);
       return row ? this.replay(row, policy) : "retry";
     }
+    // "Not found" right after the call was sent proves nothing: the upstream may still be
+    // working on it. Only after the settle time is it taken as "did not happen".
+    const settleMs = typeof lookup.settle === "number" && lookup.settle >= 0 ? lookup.settle : DEFAULTS.lookupSettleMs;
+    const waited = this.now() - (holder.sentAt ?? holder.createdAt);
+    if (waited < settleMs) {
+      const left = Math.max(1, Math.ceil((settleMs - waited) / 1000));
+      return say(
+        `Write ${holder.id} was sent ${when(holder.sentAt ?? holder.createdAt, this.now())} and no answer came back. The lookup tool ${lookup.tool} did not find it yet, but the first call may still be landing. The outcome is still unknown and nothing was sent. Send the same call again in ${left} ${left === 1 ? "second" : "seconds"}: the proxy will look again, and will send only if the write is still not there. If you know what happened, call resolve_write with id "${holder.id}".`,
+        { ...meta, retryAfterSeconds: left },
+        true,
+      );
+    }
     this.store.failUnknown(holder.id, `No answer came back from the call, and the lookup tool ${lookup.tool} did not find the write. It is treated as not happened.`);
     return "retry";
   }
@@ -594,9 +722,11 @@ export class Engine {
     const policy = this.policies.policy(row.server, row.tool);
     if (row.status === "ok") {
       const undo = undoAvailability(this, row);
-      const note = this.opts.notes
-        ? `Write ${row.id} is logged. ${undo.available ? `It can be undone: call undo_write with id "${row.id}".` : `It cannot be undone: ${sentence(undo.why)}`}`
-        : null;
+      const note = this.unrecorded.has(row.id)
+        ? `Write ${row.id} was sent and the upstream answered without error, but the log could not record the answer. Do not send it again. The proxy keeps trying to record it. Until then recent_writes shows it as running.`
+        : this.opts.notes
+          ? `Write ${row.id} is logged. ${undo.available ? `It can be undone: call undo_write with id "${row.id}".` : `It cannot be undone: ${sentence(undo.why)}`}`
+          : null;
       const base = o.live ?? row.result ?? { content: [] };
       // With notes off, a fresh write goes back as the upstream made it.
       return withNote(base, note, { ...this.meta(row), undoAvailable: undo.available }, "end", { write_id: row.id, replayed: false, undo_available: undo.available });
@@ -637,9 +767,10 @@ export class Engine {
       head = `Nothing was sent: this is the stored result of an identical call made ${age} (write ${row.id}). An identical call inside ${span(policy?.dedupeWindowMs ?? DEFAULTS.dedupeWindowMs)} is answered from the log. To send it again on purpose, pass a new ${KEY_ARG}.`;
     }
     const parts = [head];
-    if (row.recovered) parts.push("The answer of the first call was lost. The result below is the answer of the lookup tool, which found that the write happened.");
+    const stored = row.result ?? (row.recovered ? row.lookupResult : null);
+    if (row.recovered) parts.push("The answer of the first call was lost. The result here is the answer of the lookup tool, which found that the write happened.");
     if (row.stripped) parts.push("Its arguments and result were removed after the retention time. Only the fact that it ran is kept.");
-    else if (!row.result) parts.push(sentence(row.detail) || "No result was stored.");
+    else if (!stored) parts.push(sentence(row.detail) || "No result was stored.");
     const missing = describeMissing(row.resultInfo);
     if (missing) parts.push(missing);
     const meta = { ...this.meta(row), replayed: true, replayOf: row.id, firstMadeAt: iso(row.createdAt), sent: false, partial: row.resultPartial, recovered: row.recovered };
@@ -647,7 +778,7 @@ export class Engine {
     // that reads the first block as data keeps working.
     // A replay is never optional to say: the facts go into the structured content whatever `notes` is.
     const undo = row.kind === "call" && row.status === "ok" ? undoAvailability(this, row) : { available: false };
-    return withNote(row.result ?? { content: [] }, parts.join(" "), meta, "end", { write_id: row.id, replayed: true, undo_available: undo.available });
+    return withNote(stored ?? { content: [] }, parts.join(" "), meta, "end", { write_id: row.id, replayed: true, undo_available: undo.available });
   }
 
   private mismatch(holder: WriteRow, policy: ToolPolicy): ToolResult {
@@ -777,8 +908,14 @@ export class Engine {
           );
         }
         return say(`${what} was approved and is about to be sent. Call approval_status with id "${row.id}" to get the result.`, { ...meta, pending: true });
-      case "running":
+      case "running": {
+        const kept = this.unrecorded.get(id);
+        if (kept) return this.answerSent(kept.outcome);
+        if (!row.approval.required) {
+          return say(`${what} was sent and its answer is not recorded yet. Do not send it again. Call recent_writes to see how it ends.`, { ...meta, sent: true });
+        }
         return say(`${what} was approved and is being sent. Call approval_status with id "${row.id}" to get the result.`, { ...meta, pending: true });
+      }
       case "ok": {
         const live = this.sent.get(id);
         if (live && !o.joined) return this.answerSent({ row, ...(live.live ? { live: live.live } : {}) });
@@ -816,8 +953,8 @@ export class Engine {
 
   /** The approval_status tool: waits again, and sends the call if it was approved and nobody has sent it. */
   async approvalStatus(id: string, signal: AbortSignal | undefined): Promise<ToolResult> {
-    const found = this.store.getRow(id);
-    if (!found) return refuse(`No write with id ${id} is in the log. Call recent_writes to see the ids.`);
+    const found = this.ownRow(id);
+    if (!found) return refuse(`No write with id ${id} is in the log of this proxy. Call recent_writes to see the ids.`);
     const row = this.store.freshRow(found);
     if (!row.approval.required) {
       return say(`Write ${row.id} did not wait for approval. Its status is ${row.status}. Call recent_writes for the details.`, this.meta(row));
@@ -875,6 +1012,7 @@ export class Engine {
 
   crash(): void {
     this.closed = true;
+    this.store.forgetSelf();
     this.stopTimers();
     this.store.close();
   }

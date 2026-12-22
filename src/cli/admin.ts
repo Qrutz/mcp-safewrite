@@ -14,6 +14,7 @@ import {
   WRITE_STATUSES,
   ageInWords,
   formatRecord,
+  jsonForTerminal,
   listCells,
   makeStyle,
   oneLineJson,
@@ -233,7 +234,7 @@ function cmdPending(store: Store, args: ParsedArgs, env: AdminIO): number {
     .filter((r) => r.status === "pending")
     .sort((a, b) => a.createdAt - b.createdAt);
   if (args.values["json"]) {
-    env.out(JSON.stringify(rows, null, 2));
+    env.out(jsonForTerminal(rows));
     return 0;
   }
   if (rows.length === 0) {
@@ -310,7 +311,7 @@ function cmdLog(store: Store, args: ParsedArgs, env: AdminIO): number {
   if (args.positionals.length > 1) throw new AdminError(`Give at most one id.\nUsage: ${USAGE.log}`, 2);
   if (args.positionals.length === 1) {
     const rec = findWrite(store, args.positionals[0]!);
-    if (args.values["json"]) env.out(JSON.stringify(rec, null, 2));
+    if (args.values["json"]) env.out(jsonForTerminal(rec));
     else env.out(formatRecord(rec, now, style));
     return 0;
   }
@@ -333,7 +334,7 @@ function cmdLog(store: Store, args: ParsedArgs, env: AdminIO): number {
     .sort((a, b) => b.createdAt - a.createdAt)
     .slice(0, limit);
   if (args.values["json"]) {
-    env.out(JSON.stringify(rows, null, 2));
+    env.out(jsonForTerminal(rows));
     return 0;
   }
   if (rows.length === 0) {

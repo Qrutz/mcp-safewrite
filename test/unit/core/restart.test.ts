@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ToolPolicy } from "../../../src/types.js";
-import { FakeUpstream, makeWorld, meta, ok, policy, text, until, type World } from "./helpers.js";
+import { FakeUpstream, makeWorld, meta, ok, policy, text, tick, until, type World } from "./helpers.js";
 
 /** Kills the first proxy without shutdown and starts a second one on the same state, a minute later. */
 function restart(first: World, policies: ToolPolicy[]): World {
@@ -47,7 +47,11 @@ describe("restart in the middle of a call", () => {
     await until(() => a.upstream.heldCount() === 1);
     const waiting = b.call("pay", { amount: 5, idempotency_key: "k" });
     a.core.crash();
+    // After a jump of its own clock, B does not call A dead at once: A's heartbeat was
+    // fresh at B's look before the jump. A writes no new one, so at a later look it is dead.
     clockB.t += 60_000;
+    await tick(60);
+    clockB.t += 5_000;
     const r = await waiting;
     expect(r.isError).toBe(true);
     expect(text(r)).toContain("no answer came back");

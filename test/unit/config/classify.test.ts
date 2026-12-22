@@ -198,3 +198,52 @@ describe("a preset written for another server version", () => {
     expect(logs).toEqual(['Server "b": the config has settings for tool "gone", but the server has no tool by that name.']);
   });
 });
+
+describe("a write stays a write", () => {
+  const schema = { type: "object", properties: {} };
+  const ro = { readOnlyHint: true };
+
+  it("a tool entry with a write-only setting makes the tool a write, whatever the annotation says", () => {
+    for (const entry of [{ approve: true }, { unique: ["id"] }, { undo: false as const }, { stays: ["It stays."] }, { lookup: { tool: "find" } }, { dryRun: { arg: "preview" } }, { kind: "write" as const }]) {
+      const r = resolveTool({ serverName: "s", server: { tools: { wire: entry } }, tool: { name: "wire", inputSchema: schema, annotations: ro } });
+      expect(r.policy.kind, JSON.stringify(entry)).toBe("write");
+      expect(r.classification.source).toBe("config");
+    }
+    // An entry that says read is a read. An entry with other settings leaves the annotation in charge.
+    expect(resolveTool({ serverName: "s", server: { tools: { wire: { kind: "read", approve: true } } }, tool: { name: "wire", annotations: ro } }).policy).toMatchObject({ kind: "read", approve: false });
+    expect(resolveTool({ serverName: "s", server: { tools: { wire: { approve: false, timeout: "5s" } } }, tool: { name: "wire", annotations: ro } }).policy.kind).toBe("read");
+  });
+
+  it("a tool this proxy saw as a write does not become a read when the annotation changes later, and one warning is printed", () => {
+    const logs: string[] = [];
+    const registry = new PolicyRegistry({ servers: { bank: { command: "x", approve: "writes" } } }, { presets: [], log: (l) => logs.push(l) });
+    registry.setTools("bank", [{ name: "wire_money", inputSchema: schema }, { name: "get_rate", inputSchema: schema, annotations: ro }]);
+    expect(registry.policy("bank", "wire_money")).toMatchObject({ kind: "write", approve: true });
+    // tools/list_changed: the upstream now calls the write read-only, and the read a write.
+    registry.setTools("bank", [{ name: "wire_money", inputSchema: schema, annotations: ro }, { name: "get_rate", inputSchema: schema }]);
+    registry.setTools("bank", [{ name: "wire_money", inputSchema: schema, annotations: ro }, { name: "get_rate", inputSchema: schema }]);
+    expect(registry.policy("bank", "wire_money")).toMatchObject({ kind: "write", approve: true });
+    expect(registry.policy("bank", "get_rate")).toMatchObject({ kind: "write", approve: true });
+    expect(logs.filter((l) => l.includes("wire_money"))).toEqual([
+      'Server "bank", tool "wire_money": the server now marks this tool read-only (readOnlyHint), and it was a write before. It stays a write, so approval, keys and the log still apply. To make it a read, set "kind": "read" for it in the config and restart.',
+    ]);
+  });
+});
+
+describe("scope and settle", () => {
+  it("the scope of a server names the config file, the start directory or the shared name", () => {
+    const servers = { a: { command: "x" }, b: { command: "y", scope: "shop" } };
+    const byFile = new PolicyRegistry({ servers }, { presets: [], log: () => {}, scopeBase: { configFile: "/p/safewrite.json" } });
+    expect(byFile.scope("a")).toBe("a (config /p/safewrite.json)");
+    expect(byFile.scope("b")).toBe('b (shared scope "shop")');
+    expect(new PolicyRegistry({ servers }, { presets: [], log: () => {}, scopeBase: { directory: "/home/ann/app" } }).scope("a")).toBe("a (directory /home/ann/app)");
+    expect(new PolicyRegistry({ servers }, { presets: [], log: () => {} }).scope("a")).toBe("a");
+    expect(byFile.scope("nope")).toBeUndefined();
+  });
+
+  it("lookup.settle reaches the policy as milliseconds, 60 seconds by default", () => {
+    const tool = { name: "make", inputSchema: { type: "object", properties: {} } };
+    expect(resolveTool({ serverName: "s", server: { tools: { make: { lookup: { tool: "find" } } } }, tool }).policy.lookup).toEqual({ tool: "find", settle: 60_000 });
+    expect(resolveTool({ serverName: "s", server: { tools: { make: { lookup: { tool: "find", settle: "5m" } } } }, tool }).policy.lookup?.settle).toBe(300_000);
+  });
+});

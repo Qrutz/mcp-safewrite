@@ -223,6 +223,7 @@ export class Sandbox {
   private proxies: ProxyHandle[] = [];
   private children = new Set<ChildProcess>();
   private configCount = 0;
+  private configFiles = new Map<string, string>();
 
   private constructor(dir: string) {
     this.dir = dir;
@@ -260,9 +261,18 @@ export class Sandbox {
     return { command: process.execPath, args: [EMAIL_STUB], env: this.stubEnv("email", env), ...extra };
   }
 
+  /**
+   * The same config is the same file, as in real use: a proxy that restarts, and two
+   * proxies of one project, read one config file. The path of that file is part of the
+   * scope of its servers, so a new file would be another project.
+   */
   writeConfig(config: Record<string, unknown>): string {
+    const text = JSON.stringify(config, null, 2);
+    const have = this.configFiles.get(text);
+    if (have) return have;
     const file = this.path(`config-${++this.configCount}.json`);
-    writeFileSync(file, JSON.stringify(config, null, 2));
+    writeFileSync(file, text);
+    this.configFiles.set(text, file);
     return file;
   }
 
@@ -418,7 +428,7 @@ export class Sandbox {
     await Promise.all(this.proxies.map((p) => p.close().catch(() => {})));
     for (const c of this.children) c.kill("SIGKILL");
     this.killStubs();
-    if (!process.env.MSW_E2E_KEEP) rmSync(this.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    if (!process.env.MSW_E2E_KEEP) rmSync(this.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 
   killStubs(): void {

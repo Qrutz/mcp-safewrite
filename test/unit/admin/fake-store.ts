@@ -31,6 +31,7 @@ export class FakeStore implements Store {
       after: null,
       instance: null,
       replays: 0,
+      scopeLabel: null,
       ...partial,
       approval: {
         required: false,

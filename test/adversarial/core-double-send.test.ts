@@ -136,15 +136,28 @@ describe("double send", () => {
   // different filesystem or memory servers get the same name). Keys are scoped by server
   // NAME only. An identical call in project B inside the window is answered from project
   // A's write and never reaches B's upstream. Not documented.
+  //
+  // Fixed by scopes: a key holds inside one server as one project configured it (the
+  // server name plus the config file, or the start directory). The two worlds below say
+  // which project they are, as the real proxy does from its config path or directory.
   it("HOLE D3: a write in one project is not swallowed by another project's write on a same-named server", async () => {
     const upA = new FakeUpstream();
     const upB = new FakeUpstream();
-    const a = makeWorld([policy("write_note")], { upstream: upA });
-    const b = makeWorld([policy("write_note")], { upstream: upB, dir: a.dir, clock: a.clock });
+    const a = makeWorld([policy("write_note")], { upstream: upA, scope: "directory /home/ann/project-a" });
+    const b = makeWorld([policy("write_note")], { upstream: upB, dir: a.dir, clock: a.clock, scope: "directory /home/ann/project-b" });
     await a.call("write_note", { path: "notes.md", text: "hello" });
     const r = await b.call("write_note", { path: "notes.md", text: "hello" });
     expect(upA.count("write_note")).toBe(1);
     expect(upB.count("write_note"), `project B was told: ${text(r).slice(0, 120)}`).toBe(1);
+    // Each proxy's own tools see its own project only.
+    const idA = a.core.store.list({}).find((row) => row.scopeLabel?.includes("project-a"))!.id;
+    expect(text(await b.own("recent_writes", {}))).not.toContain(idA);
+    expect((await b.own("undo_write", { id: idA })).isError).toBe(true);
+    expect(text(await b.own("undo_write", { id: idA }))).toContain("in the log of this proxy");
+    expect((await b.own("resolve_write", { id: idA, outcome: "happened" })).isError).toBe(true);
+    expect((await b.own("approval_status", { id: idA })).isError).toBe(true);
+    // The shared log, as the CLI and the page read it, has both.
+    expect(a.core.store.list({})).toHaveLength(2);
   });
 });
 

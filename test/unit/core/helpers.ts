@@ -121,6 +121,11 @@ export function policy(tool: string, over: Partial<ToolPolicy> = {}): ToolPolicy
 export class FakePolicies implements PolicySource {
   map = new Map<string, ToolPolicy>();
   problems = new Map<string, string>();
+  /** When set: the scope label of every server, as a project would give it. */
+  scopeLabel: string | undefined;
+  scope(server: string): string | undefined {
+    return this.scopeLabel === undefined ? undefined : `${server} (${this.scopeLabel})`;
+  }
   constructor(list: ToolPolicy[] = []) {
     for (const p of list) this.set(p);
   }
@@ -173,12 +178,13 @@ export interface World {
 
 export function makeWorld(
   policies: ToolPolicy[],
-  o: { dir?: string; upstream?: FakeUpstream; clock?: Clock; core?: Partial<CoreOptions>; policySource?: FakePolicies } = {},
+  o: { dir?: string; upstream?: FakeUpstream; clock?: Clock; core?: Partial<CoreOptions>; policySource?: FakePolicies; scope?: string } = {},
 ): World {
   const dir = o.dir ?? tempDir();
   const upstream = o.upstream ?? new FakeUpstream();
   const clock = o.clock ?? { t: 1_800_000_000_000 };
   const source = o.policySource ?? new FakePolicies(policies);
+  if (o.scope !== undefined) source.scopeLabel = o.scope;
   const logs: string[] = [];
   const core = createCore({
     stateDir: dir,

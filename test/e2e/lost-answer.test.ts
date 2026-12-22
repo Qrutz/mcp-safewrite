@@ -1,7 +1,7 @@
 // DESIGN.md section 4, "The lost answer": the upstream got the call and no
 // answer came back. The row is unknown and keeps its key.
 import { afterEach, expect, it } from "vitest";
-import { Sandbox, jsonOf, textOf, waitFor } from "../harness/index.js";
+import { Sandbox, jsonOf, sleep, textOf, waitFor } from "../harness/index.js";
 import { INVOICE_LOOKUP, describeE2E, invoiceArgs, paymentsConfig, paymentsTools } from "../harness/configs.js";
 
 let sb: Sandbox;
@@ -75,15 +75,24 @@ describeE2E("lost answer", () => {
     expect(Object.keys(sb.data().invoices)).toHaveLength(1);
   });
 
-  it("with a lookup that finds nothing: the row fails, the key is freed and the call is sent", async () => {
+  it("with a lookup that finds nothing: not sent before the settle time, then the row fails, the key is freed and the call is sent", async () => {
     sb = Sandbox.create("lost-notfound");
     const proxy = await sb.start({
-      config: paymentsConfig(sb, { tools: paymentsTools({ create_invoice: { timeout: "1500ms", lookup: INVOICE_LOOKUP } }) }),
+      config: paymentsConfig(sb, { tools: paymentsTools({ create_invoice: { timeout: "1500ms", lookup: { ...INVOICE_LOOKUP, settle: "4s" } } }) }),
     });
     sb.setFaults([{ tool: "create_invoice", mode: "drop", times: 1 }]);
+    const sentAt = Date.now();
     await proxy.call("create_invoice", invoiceArgs("O-6301")).catch(asResult);
     const row = await unknownRow(sb);
 
+    // Inside the settle time the lookup's "not found" settles nothing.
+    const early = await proxy.call("create_invoice", invoiceArgs("O-6301"));
+    expect(early.isError).toBe(true);
+    expect(textOf(early)).toContain("did not find it yet");
+    expect(sb.hitCount("create_invoice")).toBe(1);
+    expect(await sb.status(row.id)).toBe("unknown");
+
+    await sleep(Math.max(0, sentAt + 4_300 - Date.now()));
     const retry = await proxy.call("create_invoice", invoiceArgs("O-6301"));
     expect(retry.isError).toBeFalsy();
     expect(jsonOf(retry).order_id).toBe("O-6301");

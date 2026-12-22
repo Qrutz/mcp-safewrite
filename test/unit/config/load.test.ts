@@ -135,6 +135,12 @@ describe("config loading", () => {
     expect(problemsOf({ servers: { a: { command: "x" } }, approval: { wait: "soon" } }).join()).toMatch(/approval.wait/);
   });
 
+  it("takes a server scope and a lookup settle time", () => {
+    expect(problemsOf({ servers: { a: { command: "x", scope: "shop", tools: { t: { lookup: { tool: "find", settle: "90s" } } } } } })).toEqual([]);
+    expect(problemsOf({ servers: { a: { command: "x", scope: 7 } } }).join()).toMatch(/scope/);
+    expect(problemsOf({ servers: { a: { command: "x", tools: { t: { lookup: { tool: "find", settle: "later" } } } } } }).join()).toMatch(/lookup\.settle/);
+  });
+
   it("takes keyWindow at the top, on a server and on a tool, as a duration or forever", () => {
     expect(problemsOf({ keyWindow: "24h", servers: { a: { command: "x", keyWindow: "forever", tools: { t: { keyWindow: 60000 } } } } })).toEqual([]);
     expect(problemsOf({ keyWindow: "a day", servers: { a: { command: "x" } } }).join()).toMatch(/keyWindow/);

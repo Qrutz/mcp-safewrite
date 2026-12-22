@@ -157,6 +157,43 @@ describeE2E("repeat safety", () => {
     expect(jsonOf(a).id).toBe(jsonOf(b).id);
   });
 
+  it("two config files are two projects: each one's call is sent, and each proxy lists only its own writes", async () => {
+    sb = Sandbox.create("two-projects");
+    // The same server name and the same state dir, from two config files.
+    const one = paymentsConfig(sb, { tools: {}, top: { dedupeWindow: "10m" } });
+    const two = paymentsConfig(sb, { tools: {}, top: { dedupeWindow: "10m", retention: "29d" } });
+    const p1 = await sb.start({ config: one, name: "p1" });
+    const p2 = await sb.start({ config: two, name: "p2" });
+    const args = { amount: 7, currency: "EUR", customer: "cus_2", idempotency_key: "charge-1" };
+    const a = await p1.call("create_charge", args);
+    const b = await p2.call("create_charge", args);
+    expect(sb.hitCount("create_charge")).toBe(2);
+    expect(textOf(b)).not.toContain("stored result");
+    const idA = writeIdOf(a)!;
+    const idB = writeIdOf(b)!;
+    const listed = textOf(await p2.call("recent_writes", {}));
+    expect(listed).toContain(idB);
+    expect(listed).not.toContain(idA);
+    expect((await p2.call("undo_write", { id: idA })).isError).toBe(true);
+    // The person's view has both, with the scope of each.
+    const log = await sb.cli(["log", idA]);
+    expect(log.stdout).toMatch(/scope\s+payments \(config .*config-1\.json\)/);
+    expect(await sb.log()).toHaveLength(2);
+  });
+
+  it("two config files that give the server the same scope share keys", async () => {
+    sb = Sandbox.create("shared-scope");
+    const one = paymentsConfig(sb, { tools: {}, server: { scope: "shop" } });
+    const two = paymentsConfig(sb, { tools: {}, server: { scope: "shop" }, top: { retention: "29d" } });
+    const p1 = await sb.start({ config: one, name: "p1" });
+    const p2 = await sb.start({ config: two, name: "p2" });
+    const args = { amount: 7, currency: "EUR", customer: "cus_2", idempotency_key: "charge-1" };
+    await p1.call("create_charge", args);
+    const b = await p2.call("create_charge", args);
+    expect(sb.hitCount("create_charge")).toBe(1);
+    expect(textOf(b)).toContain("stored result");
+  });
+
   it("an upstream idempotency_key is used as the key and still forwarded", async () => {
     sb = Sandbox.create("native-key");
     const proxy = await sb.start({ config: paymentsConfig(sb, { top: { dedupeWindow: 0 } }) });

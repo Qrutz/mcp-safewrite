@@ -92,7 +92,29 @@ export function prettyJson(value: unknown): string {
 export function stripControl(text: string, keepNewlines = false): string {
   // eslint-disable-next-line no-control-regex
   const re = keepNewlines ? /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g : /[\u0000-\u001f\u007f-\u009f]/g;
-  return text.replace(re, (c) => (c === "\t" ? " " : "?"));
+  return showInvisible(text.replace(re, (c) => (c === "\t" ? " " : "?")));
+}
+
+/**
+ * Characters that change what a person sees without showing themselves: bidi overrides
+ * and isolates, zero-width characters, the byte order mark. With them, the arguments a
+ * person reads could differ from the arguments that are sent.
+ */
+const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+
+/** Writes each invisible character as its code, for example \u202e. */
+export function showInvisible(text: string): string {
+  return text.replace(INVISIBLE, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+/**
+ * JSON for a terminal. JSON.stringify leaves DEL, the C1 control characters and the
+ * invisible characters as they are. Here they are written as \uXXXX escapes, so the
+ * output is the same JSON value and no control byte reaches the terminal.
+ */
+export function jsonForTerminal(value: unknown): string {
+  // eslint-disable-next-line no-control-regex
+  return JSON.stringify(value, null, 2).replace(/[\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
 /** Terminal styling. Off unless stdout is a terminal. Only bold and dim. */
@@ -154,6 +176,7 @@ export function formatRecord(r: WriteRecord, now: number, style: Style = plain):
 
   lines.push(style.bold(`${r.id}  ${stripControl(r.server)} / ${stripControl(r.tool)}`));
   field("status", r.status + (r.kind === "undo" ? " (an undo)" : ""));
+  if (r.scopeLabel) field("scope", stripControl(r.scopeLabel));
   field("created", `${time(r.createdAt)} (${ageInWords(r.createdAt, now)})`);
   if (r.sentAt !== null) field("sent", time(r.sentAt));
   if (r.finishedAt !== null) field("finished", time(r.finishedAt));
@@ -188,6 +211,10 @@ export function formatRecord(r: WriteRecord, now: number, style: Style = plain):
     lines.push("");
     lines.push(style.bold(r.resultPartial ? "result (stored copy is partial)" : "result"));
     lines.push(prettyJson(r.result));
+  } else if (r.lookupResult) {
+    lines.push("");
+    lines.push(style.bold("lookup answer (the call's own answer was lost)"));
+    lines.push(prettyJson(r.lookupResult));
   }
   return lines.join("\n");
 }

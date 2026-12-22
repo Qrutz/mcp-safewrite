@@ -217,8 +217,9 @@ function validateLookup(v: unknown, where: string, problems: Problems): v is Loo
     problems.add(where, `"lookup" must be an object like {"tool": "find_invoice", "args": {"order_id": "$args.order_id"}}. Got ${describeType(v)}.`);
     return false;
   }
-  checkUnknownFields(v, ["tool", "args", "found"], `${where}, "lookup"`, problems);
+  checkUnknownFields(v, ["tool", "args", "found", "settle"], `${where}, "lookup"`, problems);
   const ok = checkString(v["tool"], "lookup.tool", where, problems);
+  if (v["settle"] !== undefined) checkDuration(v["settle"], "lookup.settle", where, problems);
   if (v["found"] !== undefined) checkString(v["found"], "lookup.found", where, problems);
   return ok;
 }

@@ -57,6 +57,12 @@ export interface LookupConfig {
    * Default: the lookup result is not an error and is not empty.
    */
   found?: string;
+  /**
+   * Milliseconds or a duration, default 60s, counted from when the call was sent. Before
+   * this time has passed, a lookup that does not find the write settles nothing: the
+   * first call may still be landing. "Found" settles at any time.
+   */
+  settle?: number | string;
 }
 
 export interface ToolConfig {
@@ -101,6 +107,12 @@ export interface ServerConfig {
   trustAnnotations?: boolean;
   /** "writes": every write on this server waits for approval. */
   approve?: "writes" | false;
+  /**
+   * Keys and the log of this server are scoped by the server name plus the config file
+   * (or, without one, the directory the proxy was started in). A name here replaces that
+   * second part, so two projects that both set it share keys for this server.
+   */
+  scope?: string;
   /** Default true. False: do not add idempotency_key and dry_run to tool schemas. */
   inject?: boolean;
   dedupeWindow?: number | string;
@@ -172,6 +184,8 @@ export interface ToolPolicy {
   /** True when the upstream schema itself has a property of that name. */
   upstreamHasIdempotencyKey: boolean;
   upstreamHasDryRun: boolean;
+  /** True when the upstream schema itself has a property named "dryRun". Otherwise the proxy reads dryRun as dry_run. */
+  upstreamHasCamelDryRun?: boolean;
 }
 
 /** Looks up the policy of a tool. Returns undefined when the server or tool is not known right now. */
@@ -185,6 +199,13 @@ export interface PolicySource {
   resolveExposedName(name: string): { server: string; tool: string } | undefined;
   /** The name the agent sees for an upstream tool. Falls back to the upstream name when the tool is gone. */
   exposedName(server: string, tool: string): string;
+  /**
+   * The scope of a server in words: the server name plus where it is configured, for
+   * example `billing (config /home/ann/shop/safewrite.json)`. Keys and the proxy's own
+   * tools are limited to the scopes of this proxy. Without this method the scope is
+   * the server name.
+   */
+  scope?(server: string): string | undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -292,6 +313,10 @@ export interface WriteRecord {
   instance: string | null;
   /** How many times this row answered a repeat. */
   replays: number;
+  /** The scope in words (server and where it is configured). Null for rows written before scopes. */
+  scopeLabel: string | null;
+  /** The lookup tool's answer, for a write whose own answer was lost and that the lookup found. */
+  lookupResult?: ToolResult | null;
 }
 
 export interface WriteFilter {
@@ -341,6 +366,8 @@ export interface CallRequest {
 export interface UndoRequest {
   id: string;
   dryRun?: boolean;
+  /** The CLI sets this: a person at the terminal may undo a write of any scope the config can reach. */
+  anyScope?: boolean;
 }
 
 /** One of the proxy's own tools, ready to be listed and called. */
@@ -386,6 +413,8 @@ export interface CoreOptions {
 /** Names of the arguments the proxy adds to write tools. */
 export const KEY_ARG = "idempotency_key";
 export const DRY_RUN_ARG = "dry_run";
+/** Models often write camelCase. Read as dry_run when the upstream tool has no argument of this name. */
+export const DRY_RUN_ALIAS = "dryRun";
 
 /** Names of the proxy's own tools. */
 export const OWN_TOOL_NAMES = ["recent_writes", "undo_write", "approval_status", "preview_write", "resolve_write"] as const;
@@ -403,4 +432,6 @@ export const DEFAULTS = {
   heartbeatMs: 2_000,
   /** An instance with no heartbeat for this long is dead. */
   instanceDeadMs: 10_000,
+  /** How long after a call was sent a lookup's "not found" is not yet taken as "did not happen". */
+  lookupSettleMs: 60_000,
 } as const;

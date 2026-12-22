@@ -20,7 +20,7 @@ export interface Foresight {
 /** Looks at the log, takes nothing, and says what a real call would meet. */
 export function foresee(engine: Engine, policy: ToolPolicy, parsed: ParsedCall): Foresight {
   const now = engine.now();
-  const holder = parsed.key ? engine.store.holder(policy.server, policy.tool, parsed.key.key, policy.dedupeWindowMs, policy.keyWindowMs) : undefined;
+  const holder = parsed.key ? engine.store.holder(policy.server, policy.tool, parsed.key.key, policy.dedupeWindowMs, policy.keyWindowMs, engine.scopeOf(policy.server).id) : undefined;
   if (!holder) {
     return policy.approve
       ? { would: "wait_for_approval", text: `If you make this call for real, it will wait for a person to approve it before it is sent to ${policy.server}.` }
@@ -131,6 +131,7 @@ export async function dryRunCall(engine: Engine, policy: ToolPolicy, parsed: Par
     }
     args = t.value as Record<string, unknown>;
   }
+  const scope = engine.scopeOf(policy.server);
   const how = "arg" in native ? `with ${native.arg} set to ${short(args[native.arg], 40)}` : `through the tool ${tool}`;
   const stored = storeArgs(args, policy.redact);
   let result: ToolResult;
@@ -147,6 +148,8 @@ export async function dryRunCall(engine: Engine, policy: ToolPolicy, parsed: Par
       argsExact: stored.exact,
       argsHash: parsed.argsHash,
       instance: engine.instance,
+      scope: scope.id,
+      scopeLabel: scope.label,
       detail: `Native dry run ${how}. It did not return a result: ${msg}`,
     });
     return say(
@@ -164,6 +167,8 @@ export async function dryRunCall(engine: Engine, policy: ToolPolicy, parsed: Par
     argsExact: stored.exact,
     argsHash: parsed.argsHash,
     instance: engine.instance,
+    scope: scope.id,
+    scopeLabel: scope.label,
     result,
     detail: `Native dry run ${how}. The upstream saw this call.`,
     ...(policy.redact ? { redact: policy.redact } : {}),

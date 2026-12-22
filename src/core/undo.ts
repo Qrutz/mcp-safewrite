@@ -28,6 +28,10 @@ function isRestore(u: ToolPolicy["undo"]): u is { restore: Restore } {
 function contextOf(row: WriteRow): TemplateContext {
   const ctx: TemplateContext = {};
   if (row.args) ctx.args = row.args;
+  if (row.lookupResult) {
+    const found = resultData(row.lookupResult);
+    if (found !== undefined) ctx.lookup = found;
+  }
   if (row.result) {
     const data = resultData(row.result);
     if (data !== undefined) ctx.result = data;
@@ -95,6 +99,18 @@ function plan(engine: Engine, row: WriteRow): Plan {
     template = undo.args ?? {};
   }
   const t = resolveTemplate(template, ctx);
+  // A write settled by the lookup tool or by hand has no answer of its own. An undo built
+  // from that answer would act on whatever the lookup matched, or on nothing.
+  const lostAnswer = !row.result && (row.settledHow === "lookup" || row.settledHow === "resolve");
+  const needsAnswer = t.unresolved.filter((r) => /^\$result(_text)?(?![A-Za-z0-9_])/.test(r));
+  if (lostAnswer && needsAnswer.length > 0) {
+    const how = row.settledHow === "lookup" ? "the lookup tool found that it happened" : "it was marked as happened by hand";
+    return {
+      ok: false,
+      why: `the answer of write ${row.id} was lost (${how}), and the undo needs ${needsAnswer.join(", ")} from that answer. The proxy does not know what the call created, so this undo must be done by hand.`,
+      listStays: true,
+    };
+  }
   if (t.unresolved.length > 0) {
     return { ok: false, why: `the undo needs ${t.unresolved.join(", ")}, and the logged call has no value for ${t.unresolved.length === 1 ? "it" : "them"}.`, listStays: true };
   }
@@ -136,6 +152,21 @@ function renderStays(row: WriteRow, policy: ToolPolicy | undefined): string[] {
 }
 
 /**
+ * A snapshot as it is compared. Text that is JSON is compared as JSON, so the same
+ * value printed with another key order or spacing is the same value.
+ */
+export function canonical(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const t = value.trim();
+  if (!(t.startsWith("{") || t.startsWith("["))) return value;
+  try {
+    return JSON.parse(t) as unknown;
+  } catch {
+    return value;
+  }
+}
+
+/**
  * For a restore-style undo: reads the value now and compares it with the snapshot taken
  * right after the write. Returns a sentence when the undo must not go out, else null.
  */
@@ -147,7 +178,7 @@ export async function checkRestoreStill(engine: Engine, originalId: string): Pro
   if (!orig.args || !orig.afterHash) return `Write ${orig.id} has no snapshot from right after the write, so the proxy cannot tell whether the value changed since.`;
   const snap = await engine.snapshot(orig.server, policy.undo.restore.read, orig.args);
   if ("note" in snap) return `The current value could not be read, so the proxy cannot tell whether it changed since write ${orig.id}. ${snap.note}`;
-  if (digest(engine.store.secret, snap.value) !== orig.afterHash) {
+  if (digest(engine.store.secret, canonical(snap.value)) !== orig.afterHash) {
     return `The value changed since write ${orig.id}: something else wrote it after that write. Putting the old value back now would wipe that change.`;
   }
   return null;
@@ -192,8 +223,8 @@ export async function runUndo(engine: Engine, req: UndoRequest, signal: AbortSig
   if (id === "") return refuse(`undo_write needs the id of a write, like "w_abc23456". Call recent_writes to see the ids. Nothing was sent.`);
 
   for (let round = 0; round < 4; round++) {
-    const found = engine.store.getRow(id);
-    if (!found) return refuse(`No write with id ${id} is in the log. Call recent_writes to see the ids. Nothing was sent.`);
+    const found = req.anyScope ? engine.store.getRow(id) : engine.ownRow(id);
+    if (!found) return refuse(`No write with id ${id} is in the log${req.anyScope ? "" : " of this proxy"}. Call recent_writes to see the ids. Nothing was sent.`);
     const row = engine.store.freshRow(found);
     const basic = rowRefusal(row);
     if (basic) return refuse(`${basic}${basic.includes("Nothing was sent") ? "" : " Nothing was sent."}`, { id: row.id, status: row.status });
@@ -270,6 +301,8 @@ export async function runUndo(engine: Engine, req: UndoRequest, signal: AbortSig
       argsExact: stored.exact,
       argsHash: digest(engine.store.secret, p.args),
       undoes: id,
+      scope: row.scope,
+      scopeLabel: row.scopeLabel,
       approvalExpiresAt: inversePolicy.approve ? engine.now() + engine.opts.approvalTimeoutMs : null,
       instance: engine.instance,
     });

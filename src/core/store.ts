@@ -10,7 +10,7 @@ import { DEFAULTS } from "../types.js";
 import { openDb, type Db, type SqlRow, type SqlValue } from "./db.js";
 import { redactText, storeResult, type ResultInfo } from "./redact.js";
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /** Each entry takes the file from version i to i + 1. Add to the end, never edit. */
 const MIGRATIONS: string[] = [
@@ -67,6 +67,17 @@ const MIGRATIONS: string[] = [
     heartbeat_at INTEGER NOT NULL
   );
   `,
+  // Version 2: every row belongs to a scope (a server as one project configured it), and
+  // the key index is per scope. Rows from version 1 keep the empty scope, which every
+  // proxy with a server of that name still honours. The lookup tool's answer for a write
+  // whose own answer was lost gets its own column.
+  `
+  ALTER TABLE writes ADD COLUMN scope TEXT NOT NULL DEFAULT '';
+  ALTER TABLE writes ADD COLUMN scope_label TEXT;
+  ALTER TABLE writes ADD COLUMN lookup_result TEXT;
+  DROP INDEX IF EXISTS writes_key_holder;
+  CREATE UNIQUE INDEX IF NOT EXISTS writes_key_holder ON writes (scope, server, tool, key) WHERE holds_key = 1 AND key IS NOT NULL;
+  `,
 ];
 
 /** A log row with the fields the pipeline needs beyond the contract. */
@@ -88,6 +99,10 @@ export interface WriteRow extends WriteRecord {
   stripped: boolean;
   /** For kind "undo": this undo still counts (not failed, rejected or expired). */
   undoLive: boolean;
+  /** A short HMAC of the scope label. Empty for rows written before scopes. */
+  scope: string;
+  /** The lookup tool's answer, for a write whose own answer was lost and that the lookup found. */
+  lookupResult: ToolResult | null;
 }
 
 const ID_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
@@ -165,6 +180,9 @@ function toRow(r: SqlRow): WriteRow {
     settledHow: str(r["settled_how"]),
     stripped: Number(r["stripped"]) === 1,
     undoLive: Number(r["undo_live"]) === 1,
+    scope: str(r["scope"]) ?? "",
+    scopeLabel: str(r["scope_label"]),
+    lookupResult: parse<ToolResult>(r["lookup_result"]),
   };
 }
 
@@ -193,6 +211,9 @@ export interface NewRow {
   result?: ToolResult | null;
   detail?: string | null;
   redact?: string[];
+  /** The scope the row belongs to. Default: the empty scope. */
+  scope?: string;
+  scopeLabel?: string | null;
 }
 
 export type ClaimOutcome = { inserted: WriteRow } | { holder: WriteRow };
@@ -220,6 +241,11 @@ export class SqliteStore implements Store {
   private readonly deadMs: number;
   private readonly host = hostname();
   private retentionMs: number | null;
+  /** The proxy instance this store belongs to. A proxy never calls itself dead. */
+  private self: string | null = null;
+  /** When this process judged whether instances are alive: this look and the one before it. */
+  private lookNow: number | null = null;
+  private lookPrev: number | null = null;
 
   constructor(stateDir: string, opts: StoreOptions = {}) {
     this.db = openDb(stateDir);
@@ -272,6 +298,7 @@ export class SqliteStore implements Store {
 
   registerInstance(id: string): void {
     const now = this.now();
+    this.self = id;
     this.db.tx(() => {
       this.db
         .prepare("INSERT OR REPLACE INTO instances (id, pid, host, started_at, heartbeat_at) VALUES (?, ?, ?, ?, ?)")
@@ -285,8 +312,51 @@ export class SqliteStore implements Store {
     this.db.prepare("UPDATE instances SET heartbeat_at = ? WHERE id = ?").run(this.now(), id);
   }
 
+  /** The owner's timer tick: writes the heartbeat and notes that this process is awake. */
+  beat(id: string): void {
+    const now = this.now();
+    this.noteLook(now);
+    this.heartbeat(id);
+  }
+
   removeInstance(id: string): void {
     this.db.prepare("DELETE FROM instances WHERE id = ?").run(id);
+    if (this.self === id) this.self = null;
+  }
+
+  /** The owner stopped without touching its rows (a crash, in tests). Its rows are then judged like anyone's. */
+  forgetSelf(): void {
+    this.self = null;
+  }
+
+  /**
+   * Called before instances are judged. It keeps two times: this look, and the look
+   * before it (at least one and a half heartbeat periods earlier).
+   *
+   * Why: when this process was away for a while (the laptop slept, the clock stepped),
+   * every heartbeat in the file looks old, although its owner may be alive and about to
+   * write a new one. So another instance is called dead only when its heartbeat was
+   * already old at the look before this one too. After a gap, that gives every live
+   * instance at least one and a half heartbeat periods to show it is there. A process
+   * that looks for the first time has no earlier look and goes by the age alone.
+   */
+  private noteLook(now: number): void {
+    if (this.lookNow === null) {
+      this.lookNow = now;
+      return;
+    }
+    const gap = now - this.lookNow;
+    if (gap >= 0 && gap < DEFAULTS.heartbeatMs * 1.5) return;
+    this.lookPrev = this.lookNow;
+    this.lookNow = now;
+    if ((gap > DEFAULTS.heartbeatMs * 2 || gap < 0) && this.self) {
+      // Away for a while: say at once that this process is alive, before its timer does.
+      try {
+        this.heartbeat(this.self);
+      } catch {
+        /* the next timer tick writes it */
+      }
+    }
   }
 
   /**
@@ -297,10 +367,16 @@ export class SqliteStore implements Store {
    */
   instanceDead(instance: string | null, now: number): boolean {
     if (!instance) return true;
+    // This process is running this code, so it is alive, whatever the clock says.
+    if (instance === this.self) return false;
     const r = this.db.prepare("SELECT pid, host, heartbeat_at FROM instances WHERE id = ?").get(instance);
     if (!r) return true;
-    const age = now - Number(r["heartbeat_at"]);
+    const beat = Number(r["heartbeat_at"]);
+    const age = now - beat;
     if (age <= this.deadMs) return false;
+    // Old now, but not yet old at the look before this one: this process may have been
+    // the one that was away. Judge it at the next look.
+    if (this.lookPrev !== null && this.lookPrev - beat <= this.deadMs) return false;
     const pid = Number(r["pid"]);
     if (String(r["host"]) === this.host && pid !== process.pid && age <= this.deadMs * 30 && pidAlive(pid)) return false;
     return true;
@@ -331,6 +407,7 @@ export class SqliteStore implements Store {
 
   private needsFreshen(row: WriteRow, dedupeWindowMs?: number, keyWindowMs?: number | null): boolean {
     const now = this.now();
+    if (row.status === "running") this.noteLook(now);
     if (row.status === "running") return this.instanceDead(row.instance, now);
     if (row.status === "pending") return row.approval.expiresAt !== null && now >= row.approval.expiresAt;
     if (row.status === "approved") return now >= this.approvedDeadline(row);
@@ -340,9 +417,11 @@ export class SqliteStore implements Store {
   /**
    * True when the row's key is past its time: an automatic key after the tool's dedupe
    * window, a caller key after the tool's key window. A declared key never times out.
+   * Only a finished write lets go on a timer. A write whose outcome is unknown keeps its
+   * key until it is resolved: the same call is never sent over an open question.
    */
   private keyTimedOut(row: WriteRow, now: number, dedupeWindowMs?: number, keyWindowMs?: number | null): boolean {
-    if (!row.holdsKey || (row.status !== "ok" && row.status !== "unknown")) return false;
+    if (!row.holdsKey || row.status !== "ok") return false;
     const windowMs = row.keySource === "auto" ? dedupeWindowMs : row.keySource === "caller" ? keyWindowMs : undefined;
     return windowMs !== undefined && windowMs !== null && now - row.createdAt >= windowMs;
   }
@@ -363,6 +442,7 @@ export class SqliteStore implements Store {
    */
   freshen(row: WriteRow, dedupeWindowMs?: number, keyWindowMs?: number | null): WriteRow {
     const now = this.now();
+    if (row.status === "running") this.noteLook(now);
     if (row.status === "running" && this.instanceDead(row.instance, now)) {
       this.db
         .prepare("UPDATE writes SET status = 'unknown', finished_at = ?, detail = ?, settled_how = 'dead' WHERE id = ? AND status = 'running'")
@@ -381,9 +461,8 @@ export class SqliteStore implements Store {
       row = this.getRow(row.id) ?? row;
     }
     if (this.keyTimedOut(row, now, dedupeWindowMs, keyWindowMs)) {
-      // After the window an identical call, or the same caller key, is a new call. That
-      // also holds for a call whose answer was lost: these rules guard against retries,
-      // they are not a promise that lasts. A declared rule is, and never gets here.
+      // After the window an identical call, or the same caller key, is a new call. A
+      // declared rule never gets here, and neither does a write with an unknown outcome.
       this.db.prepare("UPDATE writes SET holds_key = 0 WHERE id = ?").run(row.id);
       row = this.getRow(row.id) ?? row;
     }
@@ -394,10 +473,15 @@ export class SqliteStore implements Store {
     return this.listRows(filter);
   }
 
-  listRows(filter: WriteFilter = {}): WriteRow[] {
+  /** `scopes`: only rows of these scopes, plus rows written before scopes existed. */
+  listRows(filter: WriteFilter & { scopes?: string[] } = {}): WriteRow[] {
     this.sweep();
     const where: string[] = [];
     const params: SqlValue[] = [];
+    if (filter.scopes) {
+      where.push(`scope IN (${["''", ...filter.scopes.map(() => "?")].join(", ")})`);
+      params.push(...filter.scopes);
+    }
     if (filter.server) {
       where.push("server = ?");
       params.push(filter.server);
@@ -427,11 +511,18 @@ export class SqliteStore implements Store {
   }
 
   /** The row that holds a key right now, after the time rules. Read only when nothing needs to change. */
-  holder(server: string, tool: string, key: string, dedupeWindowMs?: number, keyWindowMs?: number | null): WriteRow | undefined {
-    const r = this.db.prepare("SELECT * FROM writes WHERE server = ? AND tool = ? AND key = ? AND holds_key = 1").get(server, tool, key);
+  holder(server: string, tool: string, key: string, dedupeWindowMs?: number, keyWindowMs?: number | null, scope = ""): WriteRow | undefined {
+    const r = this.keyHolder(scope, server, tool, key);
     if (!r) return undefined;
     const row = this.freshRow(toRow(r), dedupeWindowMs, keyWindowMs);
     return row.holdsKey ? row : undefined;
+  }
+
+  /** The row that holds a key in a scope. A row from before scopes (empty scope) holds it for every scope. */
+  private keyHolder(scope: string, server: string, tool: string, key: string, notId?: string): SqlRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM writes WHERE server = ? AND tool = ? AND key = ? AND holds_key = 1 AND scope IN (?, '') AND id <> ? ORDER BY scope DESC")
+      .get(server, tool, key, scope, notId ?? "");
   }
 
   /** The undo of a write that still counts, if there is one. */
@@ -458,8 +549,8 @@ export class SqliteStore implements Store {
         .prepare(
           `INSERT INTO writes (id, kind, server, tool, status, args, args_exact, result, result_partial, result_info, detail,
              key, key_source, key_label, holds_key, args_hash, created_at, sent_at, finished_at, undoes, undo_live,
-             approval_required, approval_expires_at, instance)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             approval_required, approval_expires_at, instance, scope, scope_label)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -490,6 +581,8 @@ export class SqliteStore implements Store {
           n.status === "pending" ? 1 : 0,
           n.status === "pending" ? (n.approvalExpiresAt ?? null) : null,
           n.instance,
+          n.scope ?? "",
+          n.scopeLabel ?? null,
         );
       return this.getRow(id)!;
     }
@@ -505,7 +598,7 @@ export class SqliteStore implements Store {
       if (n.instance) this.heartbeat(n.instance);
       const key = n.key?.key;
       if (key) {
-        const r = this.db.prepare("SELECT * FROM writes WHERE server = ? AND tool = ? AND key = ? AND holds_key = 1").get(n.server, n.tool, key);
+        const r = this.keyHolder(n.scope ?? "", n.server, n.tool, key);
         if (r) {
           const h = this.freshen(toRow(r), dedupeWindowMs, keyWindowMs);
           if (h.holdsKey) return { holder: h };
@@ -591,8 +684,7 @@ export class SqliteStore implements Store {
         let holds = row.key ? 1 : 0;
         if (row.key && !row.holdsKey) {
           // The key was freed while the answer was on its way. Take it back unless another call has it.
-          const other = this.db.prepare("SELECT id FROM writes WHERE server = ? AND tool = ? AND key = ? AND holds_key = 1 AND id <> ?").get(row.server, row.tool, row.key, id);
-          if (other) holds = 0;
+          if (this.keyHolder(row.scope, row.server, row.tool, row.key, id)) holds = 0;
         }
         const lateNote = live ? detail : `The answer arrived late, after this write was ${row.settledHow === "lookup" || row.settledHow === "resolve" ? "settled another way" : "marked unknown"}. This is the real answer.`;
         this.db
@@ -638,13 +730,13 @@ export class SqliteStore implements Store {
       return (
         this.db
           .prepare(
-            "UPDATE writes SET status = 'ok', result = ?, result_partial = ?, result_info = ?, recovered = 1, settled_how = 'lookup', detail = ?, finished_at = ? WHERE id = ? AND status = 'unknown'",
+            "UPDATE writes SET status = 'ok', result = NULL, lookup_result = ?, result_partial = ?, result_info = ?, recovered = 1, settled_how = 'lookup', detail = ?, finished_at = ? WHERE id = ? AND status = 'unknown'",
           )
           .run(
             JSON.stringify(stored.result),
             stored.partial ? 1 : 0,
             json(stored.info),
-            "No answer came back from the call. The lookup tool found that it happened. The stored result is the lookup's answer.",
+            "No answer came back from the call. The lookup tool found that it happened. The answer of the call itself was lost. The lookup's answer is stored next to it.",
             this.now(),
             id,
           ).changes === 1
@@ -758,6 +850,7 @@ export class SqliteStore implements Store {
 
   sweep(now?: number): void {
     const run = (): void => {
+      this.noteLook(this.now());
       const rows = this.db.prepare("SELECT * FROM writes WHERE status IN ('pending', 'approved', 'running')").all().map(toRow);
       if (rows.length === 0) return;
       const stale = rows.filter((r) => this.needsFreshen(r));

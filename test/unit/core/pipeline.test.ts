@@ -399,17 +399,46 @@ describe("the lost answer", () => {
     expect(text(retry)).toContain("p_1");
     expect(w.core.store.get(id)).toMatchObject({ status: "ok", holdsKey: true });
   });
-  it("with a lookup that does not find it: the row fails, the key is freed and the call is sent", async () => {
+  it("with a lookup that does not find it: nothing is sent before the settle time, then the row fails, the key is freed and the call is sent", async () => {
     const lookup = { tool: "find_payment", args: { ref: "$args.ref" }, found: "$lookup.items.0" };
     const w = makeWorld([policy("pay", { lookup, unique: ["ref"] }), policy("find_payment", { kind: "read" })]);
     w.upstream.next("pay", { fail: "no_answer" });
     w.upstream.on("find_payment", () => ok({ items: [] }));
     const id = String(meta(await w.call("pay", { ref: "R1", amount: 5 }))["id"]);
+    // Right after the call was sent, "not found" proves nothing: it may still be landing.
+    w.clock.t += 20_000;
+    const early = await w.call("pay", { ref: "R1", amount: 5 });
+    expect(early.isError).toBe(true);
+    expect(text(early)).toContain("The lookup tool find_payment did not find it yet, but the first call may still be landing.");
+    expect(text(early)).toContain("Send the same call again in 40 seconds");
+    expect(meta(early)).toMatchObject({ id, sent: false, retryAfterSeconds: 40 });
+    expect(w.upstream.count("pay")).toBe(1);
+    expect(w.core.store.get(id)).toMatchObject({ status: "unknown", holdsKey: true });
+    // 60 seconds after it was sent (the default settle time), "not found" is taken as "did not happen".
+    w.clock.t += 40_000;
     const retry = await w.call("pay", { ref: "R1", amount: 5 });
     expect(meta(retry)).toMatchObject({ replayed: false, status: "ok" });
     expect(meta(retry)["id"]).not.toBe(id);
     expect(w.upstream.count("pay")).toBe(2);
     expect(w.core.store.get(id)).toMatchObject({ status: "failed", holdsKey: false });
+  });
+  it("lookup.settle sets the time, and found settles at once", async () => {
+    const lookup = { tool: "find_payment", found: "$lookup.items.0", settle: 5_000 };
+    const w = makeWorld([policy("pay", { lookup }), policy("find_payment", { kind: "read" })]);
+    w.upstream.next("pay", { fail: "no_answer" }, { fail: "no_answer" });
+    let items: unknown[] = [];
+    w.upstream.on("find_payment", () => ok({ items }));
+    await w.call("pay", { n: 1 });
+    w.clock.t += 4_999;
+    expect((await w.call("pay", { n: 1 })).isError).toBe(true);
+    expect(w.upstream.count("pay")).toBe(1);
+    w.clock.t += 1;
+    await w.call("pay", { n: 1 }); // sent again, and lost again
+    expect(w.upstream.count("pay")).toBe(2);
+    items = [{ id: "p_1" }];
+    const found = await w.call("pay", { n: 1 });
+    expect(meta(found)).toMatchObject({ replayed: true, recovered: true });
+    expect(w.upstream.count("pay")).toBe(2);
   });
   it("with a lookup that errors: nothing is sent and the row stays unknown", async () => {
     const w = makeWorld([policy("pay", { lookup: { tool: "find_payment" } }), policy("find_payment", { kind: "read" })]);
@@ -528,14 +557,21 @@ describe("the automatic key", () => {
     const other = await w.call("post", { body: "other" });
     expect(meta(other)["replayed"]).toBe(false);
   });
-  it("lets an unknown row go after the window", async () => {
-    const w = makeWorld([policy("post", { dedupeWindowMs: 60_000 })]);
-    w.upstream.next("post", { fail: "no_answer" });
-    await w.call("post", { body: "hi" });
-    expect((await w.call("post", { body: "hi" })).isError).toBe(true);
+  it("an unknown row keeps its key after the window, until it is resolved", async () => {
+    const w = makeWorld([policy("post", { dedupeWindowMs: 60_000, keyWindowMs: 60_000 })]);
+    w.upstream.next("post", { fail: "no_answer" }, { fail: "no_answer" });
+    const auto = String(meta(await w.call("post", { body: "hi" }))["id"]);
+    const keyed = String(meta(await w.call("post", { body: "yo", idempotency_key: "k" }))["id"]);
     w.clock.t += 61_000;
-    expect(meta(await w.call("post", { body: "hi" }))).toMatchObject({ status: "ok", replayed: false });
+    // Never a second send over an open question, however much time has passed.
+    expect((await w.call("post", { body: "hi" })).isError).toBe(true);
+    expect((await w.call("post", { body: "yo", idempotency_key: "k" })).isError).toBe(true);
     expect(w.upstream.count("post")).toBe(2);
+    expect(w.core.store.get(auto)).toMatchObject({ status: "unknown", holdsKey: true });
+    expect(w.core.store.get(keyed)).toMatchObject({ status: "unknown", holdsKey: true });
+    await w.own("resolve_write", { id: auto, outcome: "did_not_happen" });
+    expect(meta(await w.call("post", { body: "hi" }))).toMatchObject({ status: "ok", replayed: false });
+    expect(w.upstream.count("post")).toBe(3);
   });
 });
 

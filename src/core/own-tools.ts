@@ -47,6 +47,7 @@ function recentWrites(engine: Engine, args: Record<string, unknown>): ToolResult
   }
   const serverArg = typeof args["server"] === "string" ? (args["server"] as string).trim() : "";
   const rows = engine.store.listRows({
+    scopes: engine.ownScopes(),
     limit,
     ...(statusArg ? { status: statusArg as WriteStatus } : {}),
     ...(serverArg ? { server: serverArg } : {}),
@@ -136,6 +137,7 @@ function resolveWrite(engine: Engine, args: Record<string, unknown>): ToolResult
   const raw = typeof args["outcome"] === "string" ? (args["outcome"] as string).trim().toLowerCase().replace(/[\s-]+/g, "_") : "";
   const outcome = raw === "happened" ? "happened" : raw === "did_not_happen" || raw === "not_happened" ? "did_not_happen" : undefined;
   if (!outcome) return refuse(`"outcome" must be "happened" or "did_not_happen". Nothing was changed.`);
+  if (!engine.ownRow(id)) return refuse(`No write with id ${id} is in the log of this proxy. Call recent_writes to see the ids. Nothing was changed.`, { id });
   const r = engine.store.resolve(id, outcome, "the agent");
   if ("refused" in r) return refuse(r.refused, { id });
   const meta = { id: r.id, status: r.status, kind: r.kind };

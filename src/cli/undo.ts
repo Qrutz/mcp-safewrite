@@ -42,7 +42,7 @@ export async function runUndo(argv: string[]): Promise<number> {
   try {
     proxy = await startProxy(opts);
     await proxy.ready;
-    const res = await proxy.core.undo({ id, dryRun });
+    const res = await proxy.core.undo({ id, dryRun, anyScope: true });
     const text = resultText(res);
     if (res.isError) process.stderr.write(text + "\n");
     else process.stdout.write(text + "\n");

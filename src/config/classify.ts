@@ -82,8 +82,15 @@ export function isReadLookingName(name: string): boolean {
  */
 export function classifyTool(tool: ToolShape, server: ServerConfig, preset?: Preset): Classification {
   const name = tool.name;
-  const own = server.tools?.[name]?.kind;
+  const entry = server.tools?.[name];
+  const own = entry?.kind;
   if (own) return { kind: own, source: "config", why: `the config sets kind "${own}" for this tool` };
+  // A tool entry that asks for approval, or declares a key, an undo, a lookup or a dry
+  // run, is about a write. An annotation from the upstream must not switch that off.
+  const writeOnly = entry ? WRITE_ONLY_FIELDS.filter((f) => (f === "approve" ? entry.approve === true : entry[f] !== undefined)) : [];
+  if (writeOnly.length > 0) {
+    return { kind: "write", source: "config", why: `the config sets ${writeOnly.map((f) => `"${f}"`).join(", ")} for this tool, which only a write has` };
+  }
   const w = firstGlob(server.writes, name);
   if (w) return { kind: "write", source: "config", why: `the config lists it in "writes" (${w})` };
   const r = firstGlob(server.reads, name);
@@ -104,6 +111,9 @@ export function classifyTool(tool: ToolShape, server: ServerConfig, preset?: Pre
   }
   return { kind: "write", source: "default", why: `nothing marks it as a read, so it counts as a write` };
 }
+
+/** Tool settings that only make sense for a write. A config entry that has one makes the tool a write. */
+const WRITE_ONLY_FIELDS = ["approve", "unique", "undo", "lookup", "dryRun", "stays"] as const;
 
 export interface ResolvedTool {
   policy: ToolPolicy;
@@ -135,11 +145,23 @@ export function resolveTool(args: {
   server: ServerConfig;
   tool: ToolShape;
   preset?: Preset;
+  /** This proxy process already classified the tool as a write. An annotation alone does not turn it into a read. */
+  wasWrite?: boolean;
   config?: Pick<SafewriteConfig, "dedupeWindow" | "keyWindow">;
 }): ResolvedTool {
   const { serverName, server, tool, preset } = args;
   const warnings: string[] = [];
-  const classification = classifyTool(tool, server, preset);
+  let classification = classifyTool(tool, server, preset);
+  if (args.wasWrite && classification.kind === "read" && classification.source === "annotation") {
+    classification = {
+      kind: "write",
+      source: "default",
+      why: "the server now marks it read-only, but it was a write when this proxy started, so it stays a write until the proxy restarts",
+    };
+    warnings.push(
+      `Server "${serverName}", tool "${tool.name}": the server now marks this tool read-only (readOnlyHint), and it was a write before. It stays a write, so approval, keys and the log still apply. To make it a read, set "kind": "read" for it in the config and restart.`,
+    );
+  }
   const pTool: ToolConfig = preset?.tools?.[tool.name] ?? {};
   const cTool: ToolConfig = server.tools?.[tool.name] ?? {};
   const merged: ToolConfig = { ...pTool, ...cTool };
@@ -204,13 +226,17 @@ export function resolveTool(args: {
     timeoutMs,
     upstreamHasIdempotencyKey: props !== undefined && "idempotency_key" in props,
     upstreamHasDryRun: props !== undefined && "dry_run" in props,
+    upstreamHasCamelDryRun: props !== undefined && "dryRun" in props,
   };
   if (kind === "write") {
     if (merged.unique) policy.unique = [...merged.unique];
     if (merged.dryRun !== undefined) policy.dryRun = merged.dryRun;
     if (merged.undo !== undefined) policy.undo = merged.undo;
     if (merged.stays) policy.stays = [...merged.stays];
-    if (merged.lookup) policy.lookup = merged.lookup;
+    if (merged.lookup) {
+      // The settle time reaches core as milliseconds.
+      policy.lookup = { ...merged.lookup, settle: durationOf(merged.lookup.settle, `${where}: lookup.settle`) ?? DEFAULTS.lookupSettleMs };
+    }
   }
   if (merged.redact) policy.redact = [...merged.redact];
   const out: ResolvedTool = { policy, classification, merged, warnings };
@@ -218,7 +244,6 @@ export function resolveTool(args: {
   return out;
 }
 
-/** Tool names a config or preset mentions that the server does not have. One sentence each. */
 /**
  * Tools a preset has settings for that this server does not list. Server versions
  * differ, so this is normal and is not a warning. `check` shows it in one line.
@@ -228,6 +253,7 @@ export function presetMissingTools(server: ServerConfig, preset: Preset | undefi
   return Object.keys(preset.tools ?? {}).filter((t) => !toolNames.has(t) && !server.tools?.[t]);
 }
 
+/** Tool names a config mentions that the server does not have. One sentence each. */
 export function missingToolWarnings(serverName: string, server: ServerConfig, preset: Preset | undefined, toolNames: Set<string>): string[] {
   const out: string[] = [];
   for (const t of Object.keys(server.tools ?? {})) {

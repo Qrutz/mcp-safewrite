@@ -9,11 +9,14 @@
  */
 
 import type { WriteRecord } from "../types.js";
-import { RESOLVE_EXPLAINED, ageInWords, marks, oneLineJson, prettyJson, timeLeftInWords } from "../cli/format.js";
+import { RESOLVE_EXPLAINED, ageInWords, marks, oneLineJson, prettyJson, showInvisible, timeLeftInWords } from "../cli/format.js";
 
 /** Escapes text for HTML element content and quoted attribute values. */
 export function esc(value: unknown): string {
-  return String(value)
+  // Control and invisible characters first: a bidi override could make the text a person
+  // reads differ from the text that is sent.
+  // eslint-disable-next-line no-control-regex
+  return showInvisible(String(value).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "?"))
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -42,7 +45,7 @@ export function renderPending(rows: WriteRecord[], now: number): string {
     .map(
       (r) => `<article class="card" data-id="${esc(r.id)}">
   <header><code>${esc(r.id)}</code> <strong>${esc(r.server)} / ${esc(r.tool)}</strong></header>
-  <p class="meta">Asked ${ageSpan(r.createdAt, now)}. Expires in ${leftSpan(r.approval.expiresAt, now)}.${r.keyLabel ? ` Key: ${esc(r.keyLabel)}.` : ""}</p>
+  <p class="meta">Asked ${ageSpan(r.createdAt, now)}. Expires in ${leftSpan(r.approval.expiresAt, now)}.${r.keyLabel ? ` Key: ${esc(r.keyLabel)}.` : ""}${r.scopeLabel ? ` Scope: ${esc(r.scopeLabel)}.` : ""}</p>
   ${argsBlock(r)}
   <div class="actions">
     <button type="button" class="approve" data-act="approve" data-id="${esc(r.id)}">Approve</button>
@@ -60,7 +63,7 @@ export function renderUnknown(rows: WriteRecord[], now: number): string {
     .map(
       (r) => `<article class="card" data-id="${esc(r.id)}">
   <header><code>${esc(r.id)}</code> <strong>${esc(r.server)} / ${esc(r.tool)}</strong>${r.kind === "undo" && r.undoes ? ` <span class="mark">undo of ${esc(r.undoes)}</span>` : ""}</header>
-  <p class="meta">Sent ${ageSpan(r.sentAt ?? r.createdAt, now)}.${r.detail ? ` ${esc(r.detail)}` : ""}</p>
+  <p class="meta">Sent ${ageSpan(r.sentAt ?? r.createdAt, now)}.${r.detail ? ` ${esc(r.detail)}` : ""}${r.scopeLabel ? ` Scope: ${esc(r.scopeLabel)}.` : ""}</p>
   ${argsBlock(r)}
   <div class="actions">
     <button type="button" data-act="happened" data-id="${esc(r.id)}">It happened</button>
@@ -83,6 +86,7 @@ export function renderLog(rows: WriteRecord[], now: number): string {
       if (a.required && a.decision) {
         facts.push(`${a.decision === "approved" ? "Approved" : "Rejected"}${a.decidedBy ? ` by ${esc(a.decidedBy)}` : ""}${a.reason ? `: ${esc(a.reason)}` : ""}.`);
       }
+      if (r.scopeLabel) facts.push(`Scope: ${esc(r.scopeLabel)}.`);
       if (r.detail) facts.push(esc(r.detail));
       return `<details class="row" data-id="${esc(r.id)}">
   <summary><span class="c-age">${ageSpan(r.createdAt, now)}</span><span class="c-status s-${esc(r.status)}">${esc(r.status)}</span><span class="c-tool">${esc(r.server)} / ${esc(r.tool)}</span><span class="c-args">${esc(oneLineJson(r.args, 80))}</span>${m.length ? `<span class="c-marks">${esc(m.join(", "))}</span>` : ""}</summary>
@@ -91,7 +95,7 @@ export function renderLog(rows: WriteRecord[], now: number): string {
     <h4>Arguments</h4>
     ${argsBlock(r)}
     <h4>Result${r.resultPartial ? " (stored copy is partial)" : ""}</h4>
-    ${r.result === null ? `<p class="muted">No result stored.</p>` : `<pre>${esc(prettyJson(r.result))}</pre>`}
+    ${r.result !== null ? `<pre>${esc(prettyJson(r.result))}</pre>` : r.lookupResult ? `<p class="muted">The call's own answer was lost. This is the lookup tool's answer.</p><pre>${esc(prettyJson(r.lookupResult))}</pre>` : `<p class="muted">No result stored.</p>`}
   </div>
 </details>`;
     })

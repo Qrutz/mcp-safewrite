@@ -247,7 +247,7 @@ describe("the state file", () => {
     expect(locked, "the child process could not open SQLite with either driver").toBe(true);
     const stores = [new SqliteStore(dir), new SqliteStore(dir)];
     expect(stores[0]!.secret).toBe(stores[1]!.secret);
-    expect(stores[0]!.getMeta("schema_version")).toBe("1");
+    expect(stores[0]!.getMeta("schema_version")).toBe("2");
     for (const s of stores) s.close();
     await exited;
   });

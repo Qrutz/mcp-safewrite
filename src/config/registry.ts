@@ -32,6 +32,11 @@ export interface ExposedEntry extends ExposedTool {
 
 export interface RegistryOptions {
   presets?: readonly Preset[];
+  /**
+   * Where the servers are configured: the absolute path of the config file, or without
+   * one the directory the proxy was started in. Part of every server's scope.
+   */
+  scopeBase?: { configFile?: string; directory?: string };
   /** Where warnings go. Default: stderr. */
   log?: (line: string) => void;
 }
@@ -41,6 +46,9 @@ export class PolicyRegistry implements PolicySource {
   private readonly presets: readonly Preset[];
   private readonly log: (line: string) => void;
   private readonly warned = new Set<string>();
+  /** Tools this process has classified as a write, as "server\u0000tool". */
+  private readonly writes = new Set<string>();
+  private readonly scopeBase: { configFile?: string; directory?: string };
   private exposed: ExposedEntry[] = [];
   private byExposed = new Map<string, UpstreamName>();
   private byUpstream = new Map<string, string>();
@@ -51,6 +59,7 @@ export class PolicyRegistry implements PolicySource {
   ) {
     this.presets = opts.presets ?? loadPresets().presets;
     this.log = opts.log ?? ((line) => process.stderr.write(`mcp-safewrite: ${line}\n`));
+    this.scopeBase = opts.scopeBase ?? {};
     for (const [name, sc] of Object.entries(config.servers)) {
       const entry: ServerEntry = { name, config: sc, tools: [], resolved: new Map(), listed: false };
       const pm = matchPreset(sc, undefined, this.presets);
@@ -95,7 +104,10 @@ export class PolicyRegistry implements PolicySource {
     for (const t of entry.tools) {
       const args: Parameters<typeof resolveTool>[0] = { serverName: server, server: entry.config, tool: t, config: this.config };
       if (entry.preset) args.preset = entry.preset.preset;
+      const sticky = `${server}\u0000${t.name}`;
+      if (this.writes.has(sticky)) args.wasWrite = true;
       const r = resolveTool(args);
+      if (r.policy.kind === "write") this.writes.add(sticky);
       for (const w of r.warnings) this.warn(w);
       entry.resolved.set(t.name, r);
     }
@@ -171,6 +183,20 @@ export class PolicyRegistry implements PolicySource {
 
   presetFor(server: string): PresetMatch | undefined {
     return this.entries.get(server)?.preset;
+  }
+
+  /**
+   * The scope of a server in words: its name plus the config file it comes from, or
+   * the directory the proxy was started in, or the shared name the config gives it.
+   */
+  scope(server: string): string | undefined {
+    const entry = this.entries.get(server);
+    if (!entry) return undefined;
+    const shared = entry.config.scope;
+    if (typeof shared === "string" && shared.trim() !== "") return `${server} (shared scope "${shared.trim()}")`;
+    if (this.scopeBase.configFile) return `${server} (config ${this.scopeBase.configFile})`;
+    if (this.scopeBase.directory) return `${server} (directory ${this.scopeBase.directory})`;
+    return server;
   }
 
   /** Tools the matched preset has settings for that this server version does not have. Not a warning. */

@@ -49,7 +49,10 @@ export function connectUpstreams(loaded: LoadedConfig, opts: Pick<StartOptions, 
   const { config } = loaded;
   const presets = loadPresets();
   for (const p of presets.problems) log(p);
-  const registry = new PolicyRegistry(config, { presets: presets.presets, log });
+  // Keys and the log are scoped by the server name plus the config file, or without one
+  // the directory the proxy was started in.
+  const scopeBase = loaded.file ? { configFile: loaded.file } : { directory: process.cwd() };
+  const registry = new PolicyRegistry(config, { presets: presets.presets, log, scopeBase });
   const upstream = new UpstreamManager(
     config,
     {
