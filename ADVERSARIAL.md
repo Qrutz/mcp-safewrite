@@ -113,3 +113,31 @@ Run: `npx vitest run test/adversarial`
 - **Approval:** the state machine holds. The config layer lets an upstream annotation
   switch approval off (P1).
 - **Redaction:** good on the common shapes, with four leaks (R1 to R4).
+
+## Resolution
+
+Fix round 2. Every HOLE test passes except where a line says the test was changed.
+`npx vitest run` is green on Node 22 and on Node 20.
+
+- **D4:** fixed. A lookup's "not found" frees the key and resends only after `lookup.settle` (default 60 s, counted from when the call was sent). Before that the retry is not sent and is told to ask again in N seconds. "Found" settles at any time.
+- **D1, D1b:** fixed. A proxy never calls its own instance dead. A retry that meets an unknown row whose send is still in flight in the same process waits for that send and runs no lookup. Another instance is called dead only when its heartbeat was already old at the previous look of the same process, so a clock jump or a sleep gives it time to write a new one.
+- **P1, P1b:** fixed. A tool entry with `approve: true`, `unique`, `undo`, `lookup`, `dryRun` or `stays` (or `kind: "write"`) makes the tool a write whatever the annotation says. A tool the running proxy classified as a write stays a write when a later `tools/list` marks it read-only, with one warning line. Read to write is applied.
+- **R1:** fixed. The key label hides a value named in the tool's `redact` list or caught by the redaction rules.
+- **R2:** fixed. A value under a secret-looking name is hidden whatever its type. True and false stay, and so do names on the allow list such as `max_tokens`.
+- **R3:** fixed. Card numbers are 13 to 19 digits with Luhn, as text or as a JSON number.
+- **R4:** fixed. `name=value`, `name: value` and `"name": "value"` inside any text are hidden when the name looks secret.
+- **R5:** fixed. An argument named `__proto__` is stored and shown like any other.
+- **D3:** fixed, and the test was changed. Every row has a scope (server name plus the config file path, or the start directory in zero-config mode) and the key index includes it. The agent's own tools see only their scopes. The CLI and the page see all rows and show the scope. `"scope": "name"` on a server shares keys on purpose. Schema version 2 with a migration. The HOLE test builds two cores in one process, which have no config path, so it now tells each core which project it is. A new end to end test runs two real proxies from two config files.
+- **D2:** fixed. Recording the answer is tried four times with a pause. If it still fails, the outcome is kept in memory for the caller and for repeats, logged loudly on stderr, tried again on every heartbeat, and the caller is told the write was sent and could not be logged. A plain write is never said to be "approved".
+- **U1:** documented limit. The proxy cannot see a change that lands between the write and its read right after it. DESIGN section 6, the README limits and docs/undo-agent-actions.md say so. The HOLE test is now a passing test that pins this behaviour, with a comment that it is a known limit.
+- **U2:** fixed. A write settled by lookup or by hand has no answer of its own. The lookup's answer is stored in its own column. An undo that uses `$result` or `$result_text` is refused for such a row and says the undo must be done by hand. Templates may use `$lookup` and `$args`.
+- **U3:** fixed. Snapshots that are JSON text are compared as JSON.
+- **G1:** fixed. Bidi overrides and isolates, zero-width characters and the byte order mark are written as their codes in the terminal and on the page. `--json` output escapes them and the C1 control characters as `\uXXXX`.
+- **X1:** fixed. `dryRun` is read as `dry_run` and taken out of the arguments when the upstream schema has no property of that name.
+
+From the unproven list:
+
+- **Automatic key and an unknown row:** fixed. An unknown row keeps its key until it is resolved, whatever kind of key it is.
+- **Two processes after a long sleep:** fixed for a process that looks more than once (a second proxy, the page). A one-shot CLI command that runs within two seconds of a wake after more than five minutes of sleep has no earlier look to compare with and can still mark a live proxy's row unknown. The owner then waits for its own send and does not run a lookup, so this cannot make that proxy send twice. A second proxy could still run a lookup for that row.
+- **`log --json` and C1 bytes:** fixed with G1.
+- **Still open:** a JSON-RPC error after the work was done frees the key. An HTTP 4xx from a gateway counts as answered. Upstream stderr is passed on unfiltered. `unique` values are not Unicode-normalised or case-folded. Pruning can remove a row while its undo waits for approval. A stale call can reach another server's tool of the same name after a list change. An unclassified read with a name outside the read word list gets the identical-call rule.

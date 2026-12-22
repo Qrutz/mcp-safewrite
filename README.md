@@ -12,35 +12,35 @@ It runs on your machine. State is one SQLite file. There is no server to run and
 mcp-safewrite demo  (proxy: node dist/cli/main.js --config safewrite.json)
 config: billing.create_invoice: unique ["order_id"], undo void_invoice; mail.send_email: approve, no undo
 > 1. create an invoice create_invoice({order_id: "O-1001",amount: 120,currency: "EUR"})
-  {"id":"inv_6636400f","order_id":"O-1001","amount":120,"currency":"EUR","customer_email":null,...
-  [mcp-safewrite] Write w_krf4759s is logged. It can be undone: call undo_write with id "w_krf4...
+  {"id":"inv_086c8dc5","order_id":"O-1001","amount":120,"currency":"EUR","customer_email":null,...
+  [mcp-safewrite] Write w_npdnfdwd is logged. It can be undone: call undo_write with id "w_npdn...
 > 2. same call again (a retry) create_invoice({order_id: "O-1001",amount: 120,currency: "EUR"})
-  {"id":"inv_6636400f","order_id":"O-1001","amount":120,"currency":"EUR","customer_email":null,...
-  [mcp-safewrite] Nothing was sent: this is the stored result of write w_krf4759s, made just no...
+  {"id":"inv_086c8dc5","order_id":"O-1001","amount":120,"currency":"EUR","customer_email":null,...
+  [mcp-safewrite] Nothing was sent: this is the stored result of write w_npdnfdwd, made just no...
 > 3. dry run of another order create_invoice({order_id: "O-1002",amount: 120,currency: "EUR",dr...)
   [mcp-safewrite] Dry run. Nothing was sent and nothing was logged. The call would be: tool cre...
 > 4. send an email (needs approval) send_email({to: "customer@example.test",subject: "Invoice O...)
-  [a person, in another terminal] mcp-safewrite approve w_d748grre
-  Approved w_d748grre. The proxy sends the call the next time it checks, or when the agent asks...
-  {"id":"msg_dcb90eef","status":"sent"}
-  [mcp-safewrite] Write w_d748grre is logged. It cannot be undone: the tool send_email is decla...
-> 5. undo the invoice undo_write({id: "w_krf4759s"})
-  {"id":"inv_6636400f","order_id":"O-1001","amount":120,"currency":"EUR","customer_email":null,...
-  [mcp-safewrite] Write w_krf4759s was undone by w_ajst3fuy, through the tool void_invoice. Its...
-> 6. undo the email undo_write({id: "w_d748grre"})
-  [mcp-safewrite] Write w_d748grre cannot be undone: the tool send_email is declared as not und...
+  [a person, in another terminal] mcp-safewrite approve w_afmu4dep
+  Approved w_afmu4dep. The proxy sends the call the next time it checks, or when the agent asks...
+  {"id":"msg_22c9b3ef","status":"sent"}
+  [mcp-safewrite] Write w_afmu4dep is logged. It cannot be undone: the tool send_email is decla...
+> 5. undo the invoice undo_write({id: "w_npdnfdwd"})
+  {"id":"inv_086c8dc5","order_id":"O-1001","amount":120,"currency":"EUR","customer_email":null,...
+  [mcp-safewrite] Write w_npdnfdwd was undone by w_qxk6tdva, through the tool void_invoice. Its...
+> 6. undo the email undo_write({id: "w_afmu4dep"})
+  [mcp-safewrite] Write w_afmu4dep cannot be undone: the tool send_email is declared as not und...
   What stays:
-  - The call send_email on server mail, made just now (2026-12-22T13:19:01.847Z).
+  - The call send_email on server mail, made just now (2026-12-22T13:34:51.764Z).
   - Its arguments: {"to":"customer@example.test","subject":"Invoice O-1001","body":"Your invoic...
-  - Its result: {"id":"msg_dcb90eef","status":"sent"}
+  - Its result: {"id":"msg_22c9b3ef","status":"sent"}
   - The email was delivered to customer@example.test.
   (1 more lines)
 > 7. what happened recent_writes({})
   [mcp-safewrite] safewrite_status: every configured server is connected.
   3 writes, newest first. Reads are not logged.
-  w_ajst3fuy | just now | done | undo of w_krf4759s with void_invoice | server billing | argume...
-  w_d748grre | just now | done | send_email | server mail | arguments {"to":"customer@example.t...
-  w_krf4759s | just now | done | create_invoice | server billing | arguments {"order_id":"O-100...
+  w_qxk6tdva | just now | done | undo of w_npdnfdwd with void_invoice | server billing | argume...
+  w_afmu4dep | just now | done | send_email | server mail | arguments {"to":"customer@example.t...
+  w_npdnfdwd | just now | done | create_invoice | server billing | arguments {"order_id":"O-100...
 ```
 
 ## Install
@@ -121,7 +121,7 @@ Now a second `create_invoice` for order `O-1001` is answered from the log. If it
 
 A call that is still running when its repeat arrives makes the repeat wait and share the same result. This holds across two proxy processes on one machine.
 
-A call that was sent and got no answer is marked `unknown` and keeps its key. A retry is not sent. See [docs/lost-answers.md](docs/lost-answers.md).
+A call that was sent and got no answer is marked `unknown` and keeps its key until it is resolved. A retry is not sent. See [docs/lost-answers.md](docs/lost-answers.md).
 
 ## Dry run
 
@@ -201,10 +201,12 @@ The call waits up to 45 seconds. If nobody has decided by then, the agent gets t
 
 For each tool, the first match wins:
 
-1. The config: the tool's own `kind`, then the server's `reads` and `writes` globs.
+1. The config: the tool's own `kind`. Then a tool entry with `approve: true`, `unique`, `undo`, `lookup`, `dryRun` or `stays` makes the tool a write. Then the server's `reads` and `writes` globs.
 2. A shipped preset for a recognised server.
 3. The tool's `readOnlyHint: true` annotation. Set `trustAnnotations: false` on a server to ignore it.
 4. Otherwise it is a write.
+
+A tool the proxy has treated as a write does not become a read because the server later marks it read-only. It stays a write until the proxy restarts, and a warning is printed.
 
 Reads are passed through byte for byte and are not logged. Writes keep their upstream annotations, so client permission prompts still work.
 
@@ -229,13 +231,14 @@ One JSON file, comments allowed. `servers` has the same shape as `mcpServers` in
 | `trustAnnotations` | server | Use `readOnlyHint` | `true` |
 | `approve` | server | `"writes"`: every write waits for a person | `false` |
 | `inject` | server | Add `idempotency_key` and `dry_run` to write schemas | `true` |
+| `scope` | server | A shared name, so two projects share keys for this server | server name plus config file or start directory |
 | `kind` | tool | `"read"` or `"write"` | |
 | `unique` | tool | Argument names that make a call unique | |
 | `approve` | tool | Wait for a person | `false` |
 | `dryRun` | tool | The upstream's own dry-run argument or tool | |
 | `undo` | tool | Inverse tool, restore pair, or `false` | none |
 | `stays` | tool | What stays after this write, shown when undo is refused | |
-| `lookup` | tool | A read that tells whether a lost write happened | |
+| `lookup` | tool | A read that tells whether a lost write happened. `settle` is how long "not found" is not yet believed | `settle`: `60s` |
 | `redact` | tool | Extra argument names never written to disk | |
 | `note` | tool | One sentence added to the tool description | |
 | `timeout` | top, server, tool | How long to wait for an upstream answer | `5m` for writes |
@@ -273,11 +276,14 @@ If an upstream tool has the same name as one of these, the upstream tool is expo
 
 - A call that failed may still have done part of its work upstream. Failure frees the key, so a retry runs again. The failure note says this.
 - Undo works only where you declared an inverse, or a preset did. Everything else is refused with a list of what stays.
+- Restore undo cannot see a change by someone else that lands between the write and the proxy's read right after it. That change is taken as part of the write, and undo puts the old value back over it. The proxy sits outside the server and cannot close this gap. Use restore undo for values one agent owns.
+- A write whose answer was lost and that was settled by a `lookup` or by hand has no answer of its own. An undo that needs `$result` is refused for it and must be done by hand.
+- After a lost answer, a `lookup` that does not find the write is believed only 60 seconds after the call was sent (`lookup.settle`). Until then a retry is not sent and is told to ask again.
 - A declared `unique` rule wins over an `idempotency_key`. Without one, an agent that sends a fresh key on purpose gets a second write. The refusal for different arguments says that a new key makes a second write.
 - An `idempotency_key` is remembered for 24 hours. After that the same key with the same arguments is sent again. Set `"keyWindow"` (a duration or `"forever"`) at the top, on a server or on a tool to change it. A declared `unique` key never expires.
 - Write tools are listed without their `outputSchema`. The proxy answers some calls to a write tool itself (a preview, a pending approval, a refusal) and adds a note to the rest, so the upstream's output schema no longer describes every answer. Read tools keep theirs.
 - When a write result has structured content, the proxy adds one key to it, `mcp_safewrite`, with the note, the write id, `replayed` and `undo_available`. Some clients show the model only the structured content, so the note has to be there too.
-- In zero-config mode the server name comes from the command, for example `mcp-server-memory`. Keys and the log are scoped by that name. Two commands that give the same name share keys. `--name` sets the name.
+- In zero-config mode the server name comes from the command, for example `mcp-server-memory`, and `--name` sets it. Keys and the proxy's own tools are scoped by that name plus the directory the proxy was started in. A client that starts every server in the same directory gives two same-named servers one scope. Use `--name`, or a config file, to keep them apart.
 - An approved call whose arguments held redacted values can only be sent by the proxy process that received it. If that process stopped before the approval, the call fails with a sentence that says so, and nothing is sent.
 - Approval is a seat belt. `approve` and `reject` refuse to run without a terminal, but an agent with a shell can pass `--force`. Do not rely on it against an agent that has shell access and wants to get around it.
 - Upstream servers that need an OAuth sign-in are refused with an explanation. Use a static token header if the server offers one, or run an OAuth bridge such as `mcp-remote` as a stdio upstream.
@@ -292,7 +298,9 @@ If an upstream tool has the same name as one of these, the upstream tool is expo
 
 One SQLite file, `~/.mcp-safewrite/state.db`. The directory is mode 0700 and the file 0600. Set `MCP_SAFEWRITE_HOME` or `"state"` in the config to move it.
 
-It holds the write log with redacted arguments and results. After 30 days arguments and results are deleted. Rows with a caller or declared key keep the key and its digest, so "one invoice per order" still holds.
+It holds the write log with redacted arguments and results. After 30 days arguments and results are deleted. Rows that still hold a caller or declared key keep the key and its digest, so "one invoice per order" still holds.
+
+Every project on the machine uses this one file by default. Rows are kept apart by scope: the server name plus the absolute path of the config file, or without a config file the directory the proxy was started in. A key in one project does not answer a call in another, and the agent's `recent_writes`, `undo_write`, `approval_status` and `resolve_write` see only their own project's rows. The CLI and the local page show every row with its scope. To share keys for a server between two projects on purpose, give it the same `"scope": "name"` in both configs. A file written by an older version is upgraded in place, and its rows still hold their keys.
 
 To delete everything, stop your clients and remove the directory:
 

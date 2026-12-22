@@ -7,7 +7,7 @@ You are reading this because you are connected to MCP servers through mcp-safewr
 Write tools have two optional arguments that the upstream server never sees.
 
 - `idempotency_key` (string): calls with the same key on the same tool run once.
-- `dry_run` (boolean): `true` sends nothing and tells you what would happen.
+- `dry_run` (boolean): `true` sends nothing and tells you what would happen. `dryRun` is read the same way when the tool has no argument of that name.
 
 Tools with a complex schema may not have them. Use `preview_write` for those.
 
@@ -38,9 +38,9 @@ A refusal that says the same key was used with different arguments means an earl
 
 ## Sent, no answer
 
-If a write timed out or the connection dropped after it was sent, the row is `unknown`. The proxy will not send it again, because it may have happened.
+If a write timed out or the connection dropped after it was sent, the row is `unknown`. The proxy will not send it again, because it may have happened. Waiting does not change that: the row stays `unknown` until it is settled.
 
-1. If the tool has a `lookup` configured, the proxy checks for you on the retry and tells you what it found.
+1. If the tool has a `lookup` configured, the proxy checks for you on the retry and tells you what it found. Right after the first call it may say the write was not found yet and give a number of seconds. Wait that long and send the same call again. Do not change the key.
 2. Otherwise, check with a read tool of the same server (find the invoice, list sent mail).
 3. Then settle it: `resolve_write({ "id": "w_...", "outcome": "happened" })` or `"did_not_happen"`. After `did_not_happen` you may send the call again.
 

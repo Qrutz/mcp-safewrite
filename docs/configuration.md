@@ -68,6 +68,7 @@ A server has either `command` (stdio) or `url` (streamable HTTP).
 | `trustAnnotations` | boolean | `true` | `false` ignores `readOnlyHint`. |
 | `approve` | `"writes"` or `false` | `false` | `"writes"` holds every write on this server for a person. |
 | `inject` | boolean | `true` | `false` does not add `idempotency_key` and `dry_run` to tool schemas. |
+| `scope` | string | server name plus the config file path | Keys and the agent's view of the log are kept apart per project. Give two configs the same `scope` for a server to share its keys between them. |
 | `dedupeWindow` | number or duration | top level | Identical-call window for this server. |
 | `keyWindow` | number, duration or `"forever"` | top level | How long a caller `idempotency_key` is remembered on this server. |
 | `timeout` | number or duration | `5m` writes, `60s` reads | How long to wait for an upstream answer. |
@@ -90,13 +91,13 @@ A server name may hold letters, digits, `_`, `-` and `.`, and must start with a 
 
 | Field | Type | Meaning | Example |
 |---|---|---|---|
-| `kind` | `"read"` or `"write"` | Overrides classification. | `"kind": "read"` |
+| `kind` | `"read"` or `"write"` | Overrides classification. An entry with `approve: true`, `unique`, `undo`, `lookup`, `dryRun` or `stays` and no `kind` is a write, whatever the server's annotation says. | `"kind": "read"` |
 | `unique` | string[] | Argument names, dot paths allowed, whose values make the key. | `"unique": ["order_id"]` |
 | `approve` | boolean | Wait for a person before sending. | `"approve": true` |
 | `dryRun` | object | The upstream's own dry run. | `{"arg": "dry_run", "value": true}` or `{"tool": "validate_invoice", "args": {...}}` |
 | `undo` | object or `false` | The inverse. | `{"tool": "void_invoice", "args": {"id": "$result.id"}}` |
 | `stays` | string[] | What stays after this write. Shown when undo is refused. | `["The email was delivered to $args.to."]` |
-| `lookup` | object | A read that tells whether a lost write happened. | `{"tool": "find_invoice", "args": {"order_id": "$args.order_id"}, "found": "$lookup.id"}` |
+| `lookup` | object | A read that tells whether a lost write happened. `settle` (default `"60s"`, counted from when the call was sent) is how long "not found" is not yet believed. | `{"tool": "find_invoice", "args": {"order_id": "$args.order_id"}, "found": "$lookup.id", "settle": "2m"}` |
 | `redact` | string[] | Extra argument names whose values never reach disk. | `["iban"]` |
 | `timeout` | number or duration | Upstream answer timeout for this tool. | `"90s"` |
 | `dedupeWindow` | number or duration | Identical-call window for this tool. `0` is off. | `0` |
@@ -170,12 +171,15 @@ A reference that cannot be resolved refuses the undo and names it. It never beco
 
 ## Classification
 
-For each tool, first match wins: the tool's `kind`, then the server's `reads` and `writes`, then a preset, then `readOnlyHint: true`, otherwise write.
+For each tool, first match wins: the tool's `kind`, then a tool entry with a write-only setting (`approve: true`, `unique`, `undo`, `lookup`, `dryRun`, `stays`), then the server's `reads` and `writes`, then a preset, then `readOnlyHint: true`, otherwise write.
+
+A tool the running proxy has classified as a write stays a write when the server later marks it read-only. The proxy prints one warning. Set `"kind": "read"` and restart to make it a read.
 
 ## State, retention and redaction
 
+- Rows are kept apart by scope: the server name plus the absolute path of the config file, or in the `--` form the directory the proxy was started in. A server's `scope` field replaces the second part. The CLI and the page show every row with its scope.
 - The SQLite file is `state.db` in the state directory. The directory is created with mode 0700 and the file with mode 0600. Order: the `--state` flag, then `state` in the config, then `MCP_SAFEWRITE_HOME`, then `~/.mcp-safewrite`.
 - After `retention`, arguments and results are deleted. A row that still holds a caller key or a `unique` key keeps the key and its digest, so the rule still holds. Other rows are deleted whole. Rows still in flight are left alone. The proxy prunes when it starts and from time to time while it runs.
-- Before anything is written to disk, values are redacted: values under names that look secret (`password`, `secret`, `token`, `api_key`, `authorization`, `credential`, `private_key`, `cvv`, `card_number` and similar), bearer and basic credentials, common API key shapes, private key blocks, credentials in URLs and payment card numbers. `redact` adds names per tool.
+- Before anything is written to disk, values are redacted: values under names that look secret (`password`, `secret`, `token`, `api_key`, `authorization`, `credential`, `private_key`, `cvv`, `card_number` and similar), bearer and basic credentials, common API key shapes, private key blocks, credentials in URLs and payment card numbers. `redact` adds names per tool. A value under a secret-looking name is hidden whatever its type, except true and false. Card numbers are 13 to 19 digits that pass the Luhn check, as text or as a number. `name=value` and `"name": "value"` inside text are hidden when the name looks secret. A redacted value is also kept out of the key label and the detail.
 - Redaction misses secrets that look like ordinary words under ordinary names. Add those names to `redact`.
 - Results over 256 KB are stored cut. Images and audio are stored as type, size and digest.

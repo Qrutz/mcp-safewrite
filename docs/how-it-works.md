@@ -22,7 +22,11 @@ Each write call becomes one row in the log. The row has an id (`w_` plus 8 rando
 
 ## Keys
 
-A key is scoped to one tool on one server. In zero-config mode the server name comes from the command, for example `mcp-server-memory` for `npx -y mcp-safewrite -- mcp-server-memory`. Keys and the log are scoped by that name, and `--name` sets it. A unique index in SQLite over the rows that hold a key decides which call runs. The first match gives the key:
+A key is scoped to one tool on one server in one scope. A unique index in SQLite over the rows that hold a key decides which call runs.
+
+The scope is the server name plus where the server is configured: the absolute path of the config file, or in zero-config mode the directory the proxy was started in. In zero-config mode the server name comes from the command, for example `mcp-server-memory` for `npx -y mcp-safewrite -- mcp-server-memory`, and `--name` sets it. Two proxies started from one config file share keys. Two projects that share the default state directory do not, even with a server of the same name. A server field `"scope": "name"` replaces the second part, so two projects that both set it share keys for that server. The agent's `recent_writes`, `undo_write`, `approval_status` and `resolve_write` see only rows of the proxy's own scopes. The CLI and the local page see every row and show its scope.
+
+The first match gives the key:
 
 | Source | Where it comes from | Expires |
 |---|---|---|
@@ -51,8 +55,8 @@ The automatic key is skipped for tools whose name starts with a read word (`get`
 - The upstream answered with an error, or the call was never sent.
 - A person rejected the approval, or it expired.
 - The write was undone.
-- An `unknown` row was resolved as `did_not_happen`, or its `lookup` found nothing.
-- An automatic key's window passed (`dedupeWindow`), or a caller key's window passed (`keyWindow`).
+- An `unknown` row was resolved as `did_not_happen`, or its `lookup` found nothing after the settle time (`lookup.settle`, 60 seconds from when the call was sent).
+- An automatic key's window passed (`dedupeWindow`), or a caller key's window passed (`keyWindow`). This applies to a finished write only. An `unknown` row keeps its key until it is resolved.
 
 ## A repeat call
 
@@ -62,13 +66,13 @@ The automatic key is skipped for tools whose name starts with a read word (`get`
 | any, different arguments | A refusal that names the earlier write |
 | `running` | It waits for the first call and gets the same result |
 | `pending` or `approved` | It joins the same approval request |
-| `unknown` | The `lookup` runs if declared. Otherwise a refusal with what is known |
+| `unknown` | The `lookup` runs if declared. Found: the lookup's answer, marked as a replay. Not found before the settle time: not sent, ask again. Without a lookup: a refusal with what is known |
 
 Two identical calls at the same moment produce one upstream call, in one proxy process or two on the same machine. In one process the second caller waits on the first. Across processes it polls the row. Every state change runs in `BEGIN IMMEDIATE` with SQLite in WAL mode.
 
 ## A lost answer
 
-If the client cancels or disconnects, the proxy keeps waiting for the upstream, up to the tool's `timeout`. If no answer comes, the row is `unknown`. A `running` row whose proxy no longer sends heartbeats becomes `unknown` when the proxy starts or the row is read. See [lost-answers.md](lost-answers.md).
+If the client cancels or disconnects, the proxy keeps waiting for the upstream, up to the tool's `timeout`. If no answer comes, the row is `unknown`. A `running` row whose proxy no longer sends heartbeats becomes `unknown` when the proxy starts or the row is read. A proxy never calls itself dead. After a clock jump or a sleep, another proxy is called dead only when its heartbeat was already old at the look before, so a live proxy gets time to write a new one. See [lost-answers.md](lost-answers.md).
 
 ## Undo
 

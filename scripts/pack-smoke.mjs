@@ -94,7 +94,7 @@ try {
   const order = { order_id: "S-1", amount: 10, currency: "EUR" };
   const a = await call("create_invoice", order);
   const b = await call("create_invoice", order);
-  check(!a.isError && !b.isError && countHits("create_invoice") === 1 && /replay/i.test(textOf(b)), "replay: the same order twice reached the upstream once");
+  check(!a.isError && !b.isError && countHits("create_invoice") === 1 && /Nothing was sent: this is the stored result/.test(textOf(b)), "replay: the same order twice reached the upstream once");
 
   // Dry run.
   const d = await call("create_invoice", { ...order, order_id: "S-2", dry_run: true });

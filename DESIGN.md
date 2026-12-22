@@ -51,6 +51,8 @@ The model controls only a tool's `arguments`. No client lets the model set
   as its key and also forwards it. If the upstream schema already has `dry_run`
   (or the config names another native argument), that is a native dry run, see
   section 5.
+- Models often write `dryRun`. When the upstream schema has no property of that
+  name, the proxy takes `dryRun` out of the arguments and reads it as `dry_run`.
 - If the upstream schema has a root `anyOf` / `oneOf` / `allOf`, or is not an
   object schema, nothing is injected. The tool still gets declared uniqueness,
   the zero-config rule, the log, undo and approval.
@@ -71,7 +73,10 @@ The model controls only a tool's `arguments`. No client lets the model set
 
 For each tool, first match wins:
 
-1. Config: the tool's own `kind`, then the server's `reads` and `writes` globs.
+1. Config: the tool's own `kind`. Then a tool entry that sets `approve: true`,
+   `unique`, `undo`, `lookup`, `dryRun` or `stays` makes the tool a write: those
+   settings only make sense for a write, and an upstream annotation must not
+   switch approval off. Then the server's `reads` and `writes` globs.
 2. A shipped preset for a recognised server.
 3. Annotation `readOnlyHint: true` means read (`trustAnnotations: false` on a
    server turns this off).
@@ -79,11 +84,31 @@ For each tool, first match wins:
 
 One-line override: `"reads": ["get_*", "list_*"]`.
 
+A tool that this proxy process has classified as a write does not become a read
+because its annotation changed in a later `tools/list`. It stays a write until
+the proxy restarts, and one warning line is printed. A change from read to
+write is applied at once.
+
 ## 4. Repeat safety
 
 Every write is a row in the log. A row may hold a **key**, scoped to one tool on
-one server. A unique index on `(server, tool, key)` over rows that hold a key
-decides who runs. There is no read before the write to lose a race in.
+one server in one **scope**. A unique index on `(scope, server, tool, key)` over
+rows that hold a key decides who runs. There is no read before the write to
+lose a race in.
+
+**Scope.** The default state directory is shared by every project on the
+machine, and two projects can have a server of the same name (in zero-config
+mode the name comes from the command). So a server's scope is its name plus
+where it is configured: the absolute path of the config file, or in zero-config
+mode the directory the proxy was started in. Two proxies started from the same
+config file share keys. Two projects do not. The row stores a short HMAC of
+this (`scope`) and the readable form (`scope_label`). A server field
+`"scope": "shared-name"` replaces the second part, for people who want two
+projects to share keys for a server. `recent_writes`, `undo_write`,
+`approval_status` and `resolve_write` see only the rows of the proxy's own
+scopes. The CLI and the web page see every row and show its scope. Rows written
+before scopes existed have the empty scope and count for every proxy that has a
+server of that name.
 
 Where the key comes from, first match wins:
 
@@ -123,6 +148,9 @@ Rules, each a decision:
   when the real call would be a replay.
 - **How long a key lasts.** A declared key has no expiry. A caller key lasts
   `keyWindow` (24 hours). An automatic key lasts `dedupeWindow` (10 minutes).
+  These windows apply to a finished write only. A write whose outcome is
+  `unknown` keeps its key until it is resolved, whatever kind of key it is: the
+  same call is never sent over an open question on a timer.
 
 ### The lost answer
 
@@ -134,14 +162,32 @@ or the proxy died mid-call. The row becomes `unknown` and **keeps its key**.
   tool's `timeout`, default 5 minutes) and records the answer when it comes. A
   retry in the meantime joins the wait.
 - A retry that hits an `unknown` row is **not sent**. If the tool declares a
-  `lookup` (a read tool and how to tell the write happened), the proxy runs it:
-  found means the row becomes `ok` with the lookup's answer and is replayed,
-  not found means the row is failed, the key is freed and the call is sent.
+  `lookup` (a read tool and how to tell the write happened), the proxy runs it.
+  Found means the row becomes `ok` and the retry gets the lookup's answer,
+  marked as a replay. "Found" settles at any time.
+- "Not found" right after the call was sent proves nothing: the upstream may
+  still be working on it. It frees the key and sends the call again only when
+  the settle time has passed since the call was sent (`lookup.settle`, default
+  60 seconds). Before that the answer is: the outcome is still unknown, the
+  lookup did not find it yet, ask again in N seconds. Nothing is sent.
+- The lookup's answer is stored next to the row, not as its result. The call's
+  own answer stays lost (see undo, section 6).
 - Without a `lookup`, the retry is refused with what is known, and the agent or
   the person settles it: `resolve_write({id, outcome: "happened" | "did_not_happen"})`
   or `mcp-safewrite resolve <id> happened|not-happened`.
 - On startup, and whenever a row is looked at, a `running` row whose proxy
   instance no longer heartbeats is turned into `unknown`.
+- A proxy never calls itself dead, and never treats a row as lost while its own
+  send of that row is still waiting for the answer. A clock jump (laptop sleep,
+  NTP step) makes every heartbeat look old at once. So another instance is
+  called dead only when its heartbeat was already old at the previous look of
+  the same process, at least one and a half heartbeat periods earlier. After a
+  gap a process also writes its own heartbeat first.
+- If the answer came and the log cannot record it (disk full, file locked), the
+  proxy tries a few times with a pause. If that fails, it keeps the outcome in
+  memory for the caller and for repeats, says so loudly on stderr, tells the
+  caller that the write was sent and could not be logged, and tries again on
+  every heartbeat.
 
 ### Concurrency
 
@@ -174,12 +220,26 @@ inverse through the same pipeline, so approval and the lost-answer rules apply.
 
 - `undo: {tool, args}`: call the inverse tool. Arguments are a template over
   `$args` (the original arguments), `$result` (structured content, or the first
-  text block parsed as JSON), `$result_text` and `$prior`.
+  text block parsed as JSON), `$result_text`, `$prior` and `$lookup`.
+- A write that was settled by the lookup tool or by hand has no answer of its
+  own. An undo whose template uses `$result` or `$result_text` is refused for
+  such a row: the sentence says the original answer was lost and the undo must
+  be done by hand. A template may use `$lookup` (the lookup tool's answer) and
+  `$args`. Whoever writes `$lookup` into an undo rule vouches that the lookup
+  finds the object this call made, and no other.
 - `undo: {restore: {read, write}}`: before the write, the proxy calls `read`
   and stores the answer as `$prior`. After the write it calls `read` again and
   stores that as the `after` snapshot. Undo reads once more: if the current
   value differs from `after`, something else changed it since, and undo is
   refused with that reason. Otherwise it calls `write` with the prior value.
+  Snapshots that are JSON text are compared as JSON, so key order and spacing
+  do not count as a change.
+- **Limit, not fixable from outside the upstream:** the `after` snapshot is read
+  after the write answered. A change by someone else that lands between the
+  write and that read is taken as part of the write. Undo then does not see it
+  and puts the prior value back over it. The same holds for a change that lands
+  between the `$prior` read and the write. Use restore undo for values that one
+  agent owns, not for values that many writers change at the same moment.
 - A template value that cannot be resolved refuses the undo and names the value.
 - No inverse declared, or `undo: false`: undo is refused. The answer lists what
   stays: the call that was made, when, with what, and any `stays` sentences from
@@ -233,6 +293,19 @@ runs. Clients also already have their own per-call permission prompts.
   `token`, `api_key`, `authorization`, `credential`, `private_key`, `cvv`,
   `card_number`, ...), values that look like bearer tokens, common API key
   shapes and payment card numbers. Per tool, `redact: ["field"]` adds names.
+  A value under a secret-looking name is hidden whatever its type (text,
+  number, object, list). True and false stay, and so do counters such as
+  `max_tokens`. Card numbers are 13 to 19 digits that pass the Luhn check, as
+  text or as a JSON number. Inside any text, `name=value`, `name: value` and
+  `"name": "value"` are hidden when the name looks secret.
+- A redacted value does not appear in any other column either: not in the key
+  label, the detail or a note.
+- An argument named `__proto__`, `constructor` or `prototype` is stored and
+  shown like any other argument.
+- Everything printed to a terminal or shown on the page has control characters
+  replaced and invisible characters (bidi overrides and isolates, zero-width
+  characters) written as their codes, so what a person reads is what is sent.
+  `--json` output escapes them as `\uXXXX`.
 - The request digest is an HMAC of the unredacted arguments with a random
   per-install secret, so equal calls compare equal and the digest does not
   reveal a short secret.
