@@ -141,6 +141,17 @@ describeE2E("pass-through and log", () => {
     expect(t.toLowerCase()).toContain("failed");
   });
 
+  it("a replay of a result with nothing secret in it is whole and does not say values were removed", async () => {
+    sb = Sandbox.create("replay-whole");
+    const proxy = await sb.start({ config: paymentsConfig(sb) });
+    const first = await proxy.call("create_invoice", invoiceArgs("O-11401"));
+    const rec = await sb.record(writeIdOf(first)!);
+    expect(rec.result.content[0]).toEqual(first.content![0]);
+    expect(rec.resultPartial).toBe(false);
+    const replay = await proxy.call("create_invoice", invoiceArgs("O-11401"));
+    expect(textOf(replay)).not.toMatch(/not the whole result|were removed/);
+  });
+
   it("secrets passed as arguments do not reach the SQLite files", async () => {
     sb = Sandbox.create("secrets");
     const proxy = await sb.start({ config: paymentsAndEmailConfig(sb) });
