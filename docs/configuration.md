@@ -92,7 +92,7 @@ A server name may hold letters, digits, `_`, `-` and `.`, and must start with a 
 | Field | Type | Meaning | Example |
 |---|---|---|---|
 | `kind` | `"read"` or `"write"` | Overrides classification. An entry with `approve: true`, `unique`, `undo`, `lookup`, `dryRun` or `stays` and no `kind` is a write, whatever the server's annotation says. | `"kind": "read"` |
-| `unique` | string[] | Argument names, dot paths allowed, whose values make the key. | `"unique": ["order_id"]` |
+| `unique` | string[] | Argument names, dot paths allowed, whose values make the key. The key never expires. Without `undo`, only `mcp-safewrite release <id>` frees it. | `"unique": ["order_id"]` |
 | `approve` | boolean | Wait for a person before sending. | `"approve": true` |
 | `dryRun` | object | The upstream's own dry run. | `{"arg": "dry_run", "value": true}` or `{"tool": "validate_invoice", "args": {...}}` |
 | `undo` | object or `false` | The inverse. | `{"tool": "void_invoice", "args": {"id": "$result.id"}}` |
@@ -167,6 +167,7 @@ A reference that cannot be resolved refuses the undo and names it. It never beco
 - `approve`: the tool's config entry, then the server's `approve`, then the preset entry. Reads never wait.
 - `unique`, `dryRun`, `undo`, `stays` and `lookup` apply only to writes.
 - If a `unique` argument is missing or empty in a call, that call gets no declared key and falls back to the identical-call rule. A `unique` name that is not in the tool's input schema prints a warning.
+- A `unique` key has no time limit. Undoing the write frees it. Warning: a `unique` rule on a tool without undo holds until a person releases it. The command is `mcp-safewrite release <id>` (add `--state DIR` when the log is not in the default place). The write stays in the log as done and stops holding its key, so the same call can be sent again. The agent is told this command in the note on a repeat and cannot run the release itself. If you want such a rule to let go by itself, do not declare `unique`: have the agent send an `idempotency_key` and set `keyWindow`.
 - `idempotency_key` longer than 200 characters is refused. A key that looks like a secret is stored as a digest.
 
 ## Classification

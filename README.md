@@ -12,35 +12,35 @@ It runs on your machine. State is one SQLite file. There is no server to run and
 mcp-safewrite demo  (proxy: node dist/cli/main.js --config safewrite.json)
 config: billing.create_invoice: unique ["order_id"], undo void_invoice; mail.send_email: approve, no undo
 > 1. create an invoice create_invoice({order_id: "O-1001",amount: 120,currency: "EUR"})
-  {"id":"inv_086c8dc5","order_id":"O-1001","amount":120,"currency":"EUR","customer_email":null,...
-  [mcp-safewrite] Write w_npdnfdwd is logged. It can be undone: call undo_write with id "w_npdn...
+  {"id":"inv_3da4f4b4","order_id":"O-1001","amount":120,"currency":"EUR","customer_email":null,...
+  [mcp-safewrite] Write w_8yph67vh is logged. It can be undone: call undo_write with id "w_8yph...
 > 2. same call again (a retry) create_invoice({order_id: "O-1001",amount: 120,currency: "EUR"})
-  {"id":"inv_086c8dc5","order_id":"O-1001","amount":120,"currency":"EUR","customer_email":null,...
-  [mcp-safewrite] Nothing was sent: this is the stored result of write w_npdnfdwd, made just no...
+  {"id":"inv_3da4f4b4","order_id":"O-1001","amount":120,"currency":"EUR","customer_email":null,...
+  [mcp-safewrite] Nothing was sent: this is the stored result of write w_8yph67vh, made just no...
 > 3. dry run of another order create_invoice({order_id: "O-1002",amount: 120,currency: "EUR",dr...)
   [mcp-safewrite] Dry run. Nothing was sent and nothing was logged. The call would be: tool cre...
 > 4. send an email (needs approval) send_email({to: "customer@example.test",subject: "Invoice O...)
-  [a person, in another terminal] mcp-safewrite approve w_afmu4dep
-  Approved w_afmu4dep. The proxy sends the call the next time it checks, or when the agent asks...
-  {"id":"msg_22c9b3ef","status":"sent"}
-  [mcp-safewrite] Write w_afmu4dep is logged. It cannot be undone: the tool send_email is decla...
-> 5. undo the invoice undo_write({id: "w_npdnfdwd"})
-  {"id":"inv_086c8dc5","order_id":"O-1001","amount":120,"currency":"EUR","customer_email":null,...
-  [mcp-safewrite] Write w_npdnfdwd was undone by w_qxk6tdva, through the tool void_invoice. Its...
-> 6. undo the email undo_write({id: "w_afmu4dep"})
-  [mcp-safewrite] Write w_afmu4dep cannot be undone: the tool send_email is declared as not und...
+  [a person, in another terminal] mcp-safewrite approve w_u3cp6b3e
+  Approved w_u3cp6b3e. The proxy that asked is running and sends the call within a moment.
+  {"id":"msg_d904389b","status":"sent"}
+  [mcp-safewrite] Write w_u3cp6b3e is logged. It cannot be undone: the tool send_email is decla...
+> 5. undo the invoice undo_write({id: "w_8yph67vh"})
+  {"id":"inv_3da4f4b4","order_id":"O-1001","amount":120,"currency":"EUR","customer_email":null,...
+  [mcp-safewrite] Write w_8yph67vh was undone by w_g5zbrdgh, through the tool void_invoice. Its...
+> 6. undo the email undo_write({id: "w_u3cp6b3e"})
+  [mcp-safewrite] Write w_u3cp6b3e cannot be undone: the tool send_email is declared as not und...
   What stays:
-  - The call send_email on server mail, made just now (2026-12-22T13:34:51.764Z).
+  - The call send_email on server mail, made just now (2026-12-22T13:54:46.963Z).
   - Its arguments: {"to":"customer@example.test","subject":"Invoice O-1001","body":"Your invoic...
-  - Its result: {"id":"msg_22c9b3ef","status":"sent"}
+  - Its result: {"id":"msg_d904389b","status":"sent"}
   - The email was delivered to customer@example.test.
   (1 more lines)
 > 7. what happened recent_writes({})
   [mcp-safewrite] safewrite_status: every configured server is connected.
   3 writes, newest first. Reads are not logged.
-  w_qxk6tdva | just now | done | undo of w_npdnfdwd with void_invoice | server billing | argume...
-  w_afmu4dep | just now | done | send_email | server mail | arguments {"to":"customer@example.t...
-  w_npdnfdwd | just now | done | create_invoice | server billing | arguments {"order_id":"O-100...
+  w_g5zbrdgh | just now | done | undo of w_8yph67vh with void_invoice | server billing | argume...
+  w_u3cp6b3e | just now | done | send_email | server mail | arguments {"to":"customer@example.t...
+  w_8yph67vh | just now | done | create_invoice | server billing | arguments {"order_id":"O-100...
 ```
 
 ## Install
@@ -119,6 +119,14 @@ You can also declare which arguments make a call unique, so the agent does not h
 
 Now a second `create_invoice` for order `O-1001` is answered from the log. If it has different arguments, it is refused with a sentence that names the order and the write that already ran for it.
 
+A declared rule has no time limit. Undoing the first write frees it. A `unique` rule on a tool without undo holds until a person releases it:
+
+```sh
+npx mcp-safewrite release w_3kd9x2ab
+```
+
+The write stays in the log as done and stops holding its key, so the same call can be sent again. The note on a repeat names this command when undo cannot work for that write, and names `undo_write` only when it can. The agent cannot release a key itself. `release` refuses to run without a terminal, like `approve`.
+
 A call that is still running when its repeat arrives makes the repeat wait and share the same result. This holds across two proxy processes on one machine.
 
 A call that was sent and got no answer is marked `unknown` and keeps its key until it is resolved. A retry is not sent. See [docs/lost-answers.md](docs/lost-answers.md).
@@ -131,7 +139,9 @@ Every write tool gets an optional `dry_run` argument. With `dry_run: true` nothi
 { "name": "send_email", "arguments": { "to": "customer@example.com", "subject": "Your invoice", "dry_run": true } }
 ```
 
-The `preview_write` tool does the same for any write, including tools where the proxy could not add the argument. If the upstream tool has its own dry-run mode, declare it with `dryRun` and the proxy uses it. See [docs/preview-a-write.md](docs/preview-a-write.md).
+A dry run like this is not logged.
+
+The `preview_write` tool does the same for any write, including tools where the proxy could not add the argument. If the upstream tool has its own dry-run mode, declare it with `dryRun` and the proxy uses it. The upstream sees that call, so it is logged with status `dry_run`, and the answer gives its id. See [docs/preview-a-write.md](docs/preview-a-write.md).
 
 ## The log and undo
 
@@ -173,7 +183,7 @@ What stays:
 This list is what the log knows. Later calls may have changed these things: see recent_writes.
 ```
 
-From a terminal, `mcp-safewrite undo <id> --config <file>` starts the upstream servers, runs the same undo once and prints the answer. `--dry-run` shows the inverse call and sends nothing.
+From a terminal, `mcp-safewrite undo <id> --config <file>` starts the upstream servers, runs the same undo once and prints the answer. `--dry-run` shows the inverse call and sends nothing. If the undo tool needs approval, the command waits until a person approves or rejects it, then prints the result. Ctrl-C stops the wait and leaves the request pending.
 
 See [docs/undo-agent-actions.md](docs/undo-agent-actions.md).
 
@@ -195,7 +205,13 @@ Or open the local page:
 npx mcp-safewrite ui
 ```
 
-The call waits up to 45 seconds. If nobody has decided by then, the agent gets the id and is told to call `approval_status`. After 10 minutes with no decision the request expires and nothing is sent. See [docs/approve-before-write.md](docs/approve-before-write.md).
+The call waits up to 45 seconds. If nobody has decided by then, the agent gets the id and is told to call `approval_status`. After 10 minutes with no decision the request expires and nothing is sent.
+
+The proxy that got the call keeps watching and sends it as soon as it is approved. `approve` tells you when no running proxy is watching. Then nothing is sent until something asks: the agent calls `approval_status` or makes the same call again, or, for an undo started with `mcp-safewrite undo`, you run that command again.
+
+From a script: `npx mcp-safewrite approve <id> --force`. `approve`, `reject` and `release` refuse to run without a terminal, and `--force` is how a script that a person started runs them.
+
+See [docs/approve-before-write.md](docs/approve-before-write.md).
 
 ## How it decides what is a read
 
@@ -264,6 +280,24 @@ A server's `args`, `env`, `url` and `headers` may use `${VAR}` to read the proxy
 
 If an upstream tool has the same name as one of these, the upstream tool is exposed as `<server>_<tool>`.
 
+## Commands
+
+| Command | What it does |
+|---|---|
+| `mcp-safewrite --config FILE` | Runs the proxy from a config file. Your MCP client starts this |
+| `mcp-safewrite [--name NAME] [--preset NAME] -- <server command>` | Runs the proxy in front of one server |
+| `mcp-safewrite check (--config FILE \| -- <server command>)` | Prints what the proxy decided for each tool, then exits |
+| `mcp-safewrite undo <id> [--dry-run] (--config FILE \| -- <server command>)` | Undoes one write. Waits if the undo needs approval |
+| `mcp-safewrite pending [--json]` | Lists the calls that wait for approval |
+| `mcp-safewrite approve <id> [--yes] [--force]` | Approves a waiting call. `--yes` skips the question |
+| `mcp-safewrite reject <id> [--reason TEXT] [--force]` | Rejects a waiting call. Nothing is sent |
+| `mcp-safewrite release <id> [--force]` | Frees the key of a finished write, so the same call can be sent again |
+| `mcp-safewrite log [<id>] [--limit N] [--server S] [--tool T] [--status X] [--json]` | Recent writes, or one write in full |
+| `mcp-safewrite resolve <id> happened\|not-happened` | Settles a write whose answer was lost |
+| `mcp-safewrite ui [--port N]` | Serves the local page for approve, reject, resolve and release |
+
+Every command takes `--state DIR` when the log is not in the default place, and answers `--help`. The commands from `pending` down work on the log file and need no running proxy. `log` and `pending` do not create a log where there is none. `approve`, `reject` and `release` are for a person: they refuse to run without a terminal, and `--force` lets a script that a person started run them.
+
 ## How this differs from what MCP already has
 
 - Tool annotations such as `idempotentHint` and `destructiveHint` are hints. They do not stop a second call. The proxy uses `readOnlyHint` to classify and passes all annotations through.
@@ -285,7 +319,8 @@ If an upstream tool has the same name as one of these, the upstream tool is expo
 - When a write result has structured content, the proxy adds one key to it, `mcp_safewrite`, with the note, the write id, `replayed` and `undo_available`. Some clients show the model only the structured content, so the note has to be there too.
 - In zero-config mode the server name comes from the command, for example `mcp-server-memory`, and `--name` sets it. Keys and the proxy's own tools are scoped by that name plus the directory the proxy was started in. A client that starts every server in the same directory gives two same-named servers one scope. Use `--name`, or a config file, to keep them apart.
 - An approved call whose arguments held redacted values can only be sent by the proxy process that received it. If that process stopped before the approval, the call fails with a sentence that says so, and nothing is sent.
-- Approval is a seat belt. `approve` and `reject` refuse to run without a terminal, but an agent with a shell can pass `--force`. Do not rely on it against an agent that has shell access and wants to get around it.
+- A `unique` rule on a tool without undo holds until a person runs `mcp-safewrite release <id>`. The agent is told that command and cannot run the release itself.
+- Approval is a seat belt. `approve`, `reject` and `release` refuse to run without a terminal, but an agent with a shell can pass `--force`. Do not rely on it against an agent that has shell access and wants to get around it.
 - Upstream servers that need an OAuth sign-in are refused with an explanation. Use a static token header if the server offers one, or run an OAuth bridge such as `mcp-remote` as a stdio upstream.
 - Upstream servers that ask the user for input in the middle of a call (elicitation, sampling or roots) are not supported. The call ends with an error that says so.
 - Secrets are redacted before they reach disk. A replayed result is the stored, redacted copy, so it can differ from the original. Results over 256 KB are stored cut, and images and audio are stored as size and digest only. A replay says what is missing.

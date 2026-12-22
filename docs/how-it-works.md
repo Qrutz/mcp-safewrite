@@ -7,7 +7,7 @@ agent client  --stdio-->  mcp-safewrite  --stdio / streamable HTTP-->  upstream 
                                |
                           SQLite file (~/.mcp-safewrite/state.db)
                                |
-                 CLI and local web page (approve, reject, log)
+                 CLI and local web page (approve, reject, release, log)
 ```
 
 ## Reads
@@ -43,7 +43,7 @@ The automatic key is skipped for tools whose name starts with a read word (`get`
 | `pending` | Waiting for a person | yes |
 | `approved` | Approved, not yet sent | yes |
 | `running` | Sent, waiting for the answer | yes |
-| `ok` | Answered without error | yes, until undone |
+| `ok` | Answered without error | yes, until undone, released, or its window passed |
 | `failed` | Answered with an error, or never sent | no |
 | `unknown` | Sent, no answer came back | yes, until resolved |
 | `rejected` | A person said no. Nothing was sent | no |
@@ -55,6 +55,7 @@ The automatic key is skipped for tools whose name starts with a read word (`get`
 - The upstream answered with an error, or the call was never sent.
 - A person rejected the approval, or it expired.
 - The write was undone.
+- A person released it with `mcp-safewrite release <id>` or the button on the local page. The write stays `ok` in the log, and who released it and when is added to its detail. This is the only way to run a call again when a `unique` rule holds it and the tool has no undo. It works on a finished write that holds a key. A `running`, `pending`, `approved` or `unknown` row is refused, and the refusal names the command for that state.
 - An `unknown` row was resolved as `did_not_happen`, or its `lookup` found nothing after the settle time (`lookup.settle`, 60 seconds from when the call was sent).
 - An automatic key's window passed (`dedupeWindow`), or a caller key's window passed (`keyWindow`). This applies to a finished write only. An `unknown` row keeps its key until it is resolved.
 
@@ -64,6 +65,11 @@ The automatic key is skipped for tools whose name starts with a read word (`get`
 |---|---|
 | `ok`, same arguments | The stored result with a note that nothing was sent and how old the first call is |
 | any, different arguments | A refusal that names the earlier write |
+
+For a `unique` rule the note and the refusal end with the way to run the call again, picked by what is true for that row. If the row can be undone now: undo it with `undo_write`, then send again. If it cannot: "This write cannot be undone through the proxy. A person can free the rule with: mcp-safewrite release <id>". `undo_write` is never named for a row that cannot be undone. The other rows:
+
+| The key's row is | The repeat gets |
+|---|---|
 | `running` | It waits for the first call and gets the same result |
 | `pending` or `approved` | It joins the same approval request |
 | `unknown` | The `lookup` runs if declared. Found: the lookup's answer, marked as a replay. Not found before the settle time: not sent, ask again. Without a lookup: a refusal with what is known |
@@ -80,7 +86,7 @@ An undo is its own row with `kind: "undo"` that points at the original. It goes 
 
 ## Approval
 
-A row that needs approval starts as `pending`. A person changes it to `approved` or `rejected` through the CLI or the local page, which write to the same file. The proxy polls the row. Sending is one atomic change from `approved` to `running`, so it happens once even if two proxies watch the same row. See [approve-before-write.md](approve-before-write.md).
+A row that needs approval starts as `pending`. A person changes it to `approved` or `rejected` through the CLI or the local page, which write to the same file. The proxy polls the row. Sending is one atomic change from `approved` to `running`, so it happens once even if two proxies watch the same row. When the proxy that took the call has stopped, nothing polls, and the approval says so. The call is then sent when the agent calls `approval_status` or repeats the call, or when the same `mcp-safewrite undo` command is run again for an undo. See [approve-before-write.md](approve-before-write.md).
 
 ## Names
 

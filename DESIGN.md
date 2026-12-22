@@ -14,7 +14,7 @@ agent client  --stdio-->  mcp-safewrite  --stdio / streamable HTTP-->  upstream 
                                |
                           SQLite file (~/.mcp-safewrite/state.db)
                                |
-                 CLI and local web page (approve, reject, log)
+                 CLI and local web page (approve, reject, release, log)
 ```
 
 ## 1. Transports and auth
@@ -134,7 +134,11 @@ Rules, each a decision:
 - **Same key, same arguments:** the first row is the answer. The result is the
   stored result plus a note that starts with "Nothing was sent", says how long
   ago the first call was made and names its write id, and says how to send it
-  again on purpose (a new `idempotency_key`; for a declared rule, undo first).
+  again on purpose (a new `idempotency_key`). For a declared rule the hint is
+  picked by what is true for the row: when the row can be undone now, undo it
+  with `undo_write` and send again. When it cannot, a person frees the rule with
+  `mcp-safewrite release <id>`. `undo_write` is never named for a row that cannot
+  be undone.
 - **Same key, different arguments:** refused with a sentence. For a declared key
   the sentence states the rule ("runs once per order_id "O-1001", and write
   w_x already ran for it").
@@ -144,6 +148,13 @@ Rules, each a decision:
   error (`isError: true` or a JSON-RPC error) or the call was never sent. A
   failed call may still have written part of its work upstream. The note says so.
 - **Rejected or expired approval frees the key.** So does an undone write.
+- **A person can release a key.** `mcp-safewrite release <id>`, or the button on
+  the local page. The write stays in the log as `ok` and stops holding its key,
+  so the same call can be sent again. Who and when go into the row's detail. It
+  is the way out for a declared rule on a tool with no undo. Refused for a row
+  that holds no key, and for `running`, `pending`, `approved` and `unknown`
+  rows, which have their own commands. Person only: the same terminal rule as
+  `approve`. The agent has no tool for it.
 - **A dry run never takes a key and is never answered from one.** It does say
   when the real call would be a replay.
 - **How long a key lasts.** A declared key has no expiry. A caller key lasts
@@ -203,11 +214,15 @@ first caller's promise. Across processes it polls the row.
 - **Default:** nothing is sent, and the answer is not an error. The answer is the exact call that would go out
   (server, tool, arguments after stripping), the key it would run under and
   where that key comes from, whether it would be a replay or a refusal, whether
-  it would wait for approval, and whether undo would be available. Not logged.
+  it would wait for approval, and one statement about undo of the real call:
+  through which tool, that none is declared, that the tool is declared as not
+  undoable, or for a restore rule that it depends on the value before the
+  write. Not logged.
 - **Native:** if the config or preset declares `dryRun: {arg, value}` or
   `dryRun: {tool, args}`, the proxy calls the upstream in that mode and says so:
   "the upstream tool's own dry-run mode was used; the upstream saw this call".
-  A native dry run is logged with status `dry_run`, takes no key, cannot be undone.
+  A native dry run is logged with status `dry_run` and takes no key. The answer
+  says it was logged and gives the id. There is nothing in it to undo.
 - Dry run on a read tool is refused with a sentence (nothing to preview).
 
 ## 6. Log and undo
@@ -271,12 +286,21 @@ inverse through the same pipeline, so approval and the lost-answer rules apply.
   the agent gets the id and is told to call `approval_status({id})`, which waits
   again.
 - After the wait, the proxy that made the request keeps watching and sends the
-  call as soon as it is approved. If that proxy is gone, the call is sent when
-  the agent next asks (`approval_status`, or the same call again). Sending is
-  one atomic claim (`approved` to `running`), so it happens once.
+  call as soon as it is approved. If that proxy is gone, nothing is watching.
+  The approve command and the page check the heartbeat of the row's instance
+  and say so, with what sends the call: the agent asking (`approval_status`, or
+  the same call again), or for an undo started from the CLI, the same undo
+  command again. Sending is one atomic claim (`approved` to `running`), so it
+  happens once.
+- `mcp-safewrite undo <id>` on a tool that needs approval waits in the terminal
+  until the request is approved (then it sends and prints the result), rejected
+  or expired. Ctrl-C leaves the request pending. Its messages name commands,
+  not agent tools. A process that joins a pending undo builds the undo's
+  arguments again from the original write, so it can send the undo even when
+  the log holds a redacted copy.
 - `approval.timeout` (default 10 minutes): the request becomes `expired`. That
   is an outcome the agent is told in words. Nothing was sent. The key is freed.
-- The approve command refuses to run without a terminal (so an agent's shell
+- The approve, reject and release commands refuse to run without a terminal (so an agent's shell
   does not approve its own call by accident). `--force` overrides it. This is a
   seat belt, not a lock: an agent with a shell can pass `--force`.
 
@@ -405,7 +429,7 @@ src/core/             store, keys, pipeline, dry run, undo, approval, own tools,
 src/config/           file loading, validation, presets, classification
 src/upstream/         connections to upstream servers
 src/proxy/            the server the agent talks to: tool list, schema injection, naming
-src/cli/              run, approve, reject, pending, log, resolve, undo, ui
+src/cli/              run, approve, reject, release, pending, log, resolve, undo, ui
 src/ui/               the local approval page
 presets/              shipped server configs (JSON)
 test/                 stubs, harness, unit and end-to-end tests

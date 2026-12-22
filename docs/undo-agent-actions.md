@@ -70,11 +70,14 @@ npx mcp-safewrite undo w_3kd9x2ab --dry-run --config /absolute/path/to/safewrite
 npx mcp-safewrite undo w_3kd9x2ab --config /absolute/path/to/safewrite.json
 ```
 
-`undo` connects to the upstream servers in the config, runs the same undo as `undo_write` and prints the answer.
+`undo` connects to the upstream servers in the config, runs the same undo as `undo_write` and prints the answer. It needs `--config FILE`, or the server command after `--`, to reach the server.
+
+If the undo tool needs approval, the command says so, prints the approve command with the id, and waits. It ends when a person approves (the undo is sent and the result printed, exit code 0), rejects, or the request expires (exit code 1). Ctrl-C stops the wait and leaves the request pending. After a later approval, run the same undo command again to send it.
 
 ## What this does not cover
 
-- Undo works only where an inverse is declared in your config or a shipped preset. A tool with nothing declared refuses undo.
+- Undo works only where an inverse is declared in your config or a shipped preset. A tool with nothing declared refuses undo and says "no undo is declared". "Declared as not undoable" is said only for `undo: false`.
+- A `unique` rule on a tool without undo cannot be freed by undo. A person frees it with `mcp-safewrite release <id>`.
 - Only a write with status `ok` can be undone. `unknown` must be resolved first.
 - Undo twice is refused and names the first undo. An undo cannot itself be undone.
 - Restore undo has a gap it cannot close. The proxy reads the value after the write answered. If someone else changes the value between the write and that read, the proxy takes their value as the result of the write. Undo then sees no change and writes the old value back over their edit. The same holds between the read before the write and the write. The proxy sits outside the server and cannot make the read and the write one step. Use restore undo for values one agent owns.

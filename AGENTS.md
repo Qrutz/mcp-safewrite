@@ -36,6 +36,8 @@ If a result carries a note that starts with "Nothing was sent", the call did not
 
 A refusal that says the same key was used with different arguments means an earlier call already ran for that event. Report it to the user. Do not change the key to force it through.
 
+For a declared `unique` rule, the note or refusal ends with the one way to run the call again. If it says to undo the first write with `undo_write`, do that only when the user wants the first write gone. If it says "A person can free the rule with: mcp-safewrite release <id>", you cannot release the key yourself. Tell the user that exact command and wait. `release` keeps the first write in the log as done and lets the same call be sent again. Do not run it from a shell: it refuses without a terminal, and `--force` is for a person.
+
 ## Sent, no answer
 
 If a write timed out or the connection dropped after it was sent, the row is `unknown`. The proxy will not send it again, because it may have happened. Waiting does not change that: the row stays `unknown` until it is settled.
@@ -50,7 +52,7 @@ A call that failed with an error frees its key, so a retry runs. The upstream ma
 
 ## Preview
 
-Pass `dry_run: true`, or call `preview_write({ "tool": "...", "arguments": { ... } })`. The answer shows the exact call that would go out, the key, whether it would be a replay or a refusal, whether it needs approval and whether it could be undone. Nothing is logged unless the upstream's own dry-run mode was used, and the answer says so when it was.
+Pass `dry_run: true`, or call `preview_write({ "tool": "...", "arguments": { ... } })`. The answer shows the exact call that would go out, the key, whether it would be a replay or a refusal, whether it needs approval and whether it could be undone. Nothing is logged unless the upstream's own dry-run mode was used. Then the upstream saw the call, and the answer says it was logged as a dry run and gives its id.
 
 Preview before writes the user has not confirmed, before bulk changes, and when the user asks "what would happen if".
 
@@ -64,7 +66,7 @@ Call `undo_write({ "id": "w_..." })`. Use `dry_run: true` first if the user want
 
 Undo refuses when:
 
-- no inverse is declared for that tool,
+- no undo is declared for that tool, or it is declared as not undoable,
 - the value was changed by something else since the write,
 - the write is not `ok` (failed, pending, unknown or a dry run),
 - it was already undone,
@@ -83,7 +85,9 @@ Some tools wait for a person. Your call then blocks for up to about 45 seconds.
 - Still waiting: you get an id. Tell the user it is waiting for approval with `mcp-safewrite approve <id>` or the page from `mcp-safewrite ui`, then call `approval_status({ "id": "w_..." })` to wait again.
 - Expired after 10 minutes: nothing was sent.
 
-Do not run `mcp-safewrite approve` yourself. It refuses without a terminal. `--force` is for a person who runs it from a script.
+Keep calling `approval_status` while it says pending, also after the user tells you they approved. When the proxy that took the call has stopped, your call is what sends it.
+
+Do not run `mcp-safewrite approve`, `reject` or `release` yourself. They refuse without a terminal. `--force` is for a person who runs them from a script.
 
 ## Setting it up for a user
 

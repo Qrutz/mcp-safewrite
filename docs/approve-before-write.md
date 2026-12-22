@@ -43,7 +43,16 @@ What happens on a call:
 4. Still pending after the wait: the agent gets the id and is told to call `approval_status({ "id": "..." })`, which waits again.
 5. After `approval.timeout` (default 10 minutes) the request expires. Nothing was sent and the key is freed.
 
-After the agent's wait ends, the proxy keeps watching and sends the call as soon as it is approved. If that proxy has stopped, the call is sent when the agent next asks. It is sent once.
+After the agent's wait ends, the proxy keeps watching and sends the call as soon as it is approved. It is sent once.
+
+If that proxy has stopped, nothing is watching, and an approval alone sends nothing. `approve` and the page say so. The call is then sent when something asks for it:
+
+- the agent calls `approval_status` with the id, or makes the same call again,
+- for an undo started with `mcp-safewrite undo <id>`, you run the same undo command again.
+
+An approved call that nothing sends expires after as long again as the request had to be decided (10 minutes by default).
+
+An undo run from a terminal waits by itself. `mcp-safewrite undo <id> --config <file>` on a tool that needs approval prints the approve command, waits until the request is approved, rejected or expired, and then prints the result. Ctrl-C stops the wait and leaves the request pending.
 
 ### Deciding from a terminal
 
@@ -53,7 +62,16 @@ npx mcp-safewrite approve w_3kd9x2ab
 npx mcp-safewrite reject w_3kd9x2ab --reason "wrong amount"
 ```
 
-`approve` shows the full call and asks `Approve? [y/N]`. `--yes` skips the question. Both commands refuse to run when stdin is not a terminal.
+`approve` shows the full call and asks `Approve? [y/N]`. `--yes` skips the question. Both commands refuse to run when stdin is not a terminal. After it approves, `approve` says whether a running proxy is watching the request and, if none is, what will send the call.
+
+### From a script
+
+```sh
+npx mcp-safewrite approve w_3kd9x2ab --force
+npx mcp-safewrite reject w_3kd9x2ab --reason "wrong amount" --force
+```
+
+`--force` runs the command without a terminal and without the question. It is for a script that a person started. `pending --json` gives the script the ids.
 
 ### Deciding from the local page
 

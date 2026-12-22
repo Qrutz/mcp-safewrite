@@ -16,9 +16,9 @@ Every write tool behind the proxy gets an optional `dry_run` argument. With `dry
 - the key the call would run under and where the key comes from,
 - whether the real call would be answered from the log or refused,
 - whether it would wait for approval,
-- whether undo would be available.
+- whether undo would be available. For a restore-style undo it says that this depends on the value before the write.
 
-A default dry run is not logged.
+A default dry run is not logged. A dry run that uses the upstream's own dry-run mode is logged, because the upstream saw the call. See below.
 
 ```json
 { "name": "create_invoice", "arguments": { "order_id": "O-1001", "amount": 4200, "dry_run": true } }
@@ -55,7 +55,9 @@ Some servers have a dry-run or validate mode. Declare it and the proxy uses it i
 }
 ```
 
-The answer then says that the upstream tool's own dry-run mode was used and that the upstream saw the call. That call is logged with status `dry_run`. It takes no key and cannot be undone. If the upstream schema already has a `dry_run` argument, the proxy treats it as native.
+The answer then says that the upstream tool's own dry-run mode was used and that the upstream saw the call. That call is logged with status `dry_run`, and the answer gives its id. It takes no key, and there is nothing in it to undo. What the answer says about undo is about the real call. If the upstream schema already has a `dry_run` argument, the proxy treats it as native.
+
+`mcp-safewrite log` shows native dry runs. `recent_writes` shows them with `include_dry_runs: true`.
 
 ## What this does not cover
 
