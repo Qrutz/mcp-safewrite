@@ -1,0 +1,41 @@
+{
+  "name": "slack-reference",
+  "title": "Slack (archived MCP reference server)",
+  "match": {
+    "packages": ["@modelcontextprotocol/server-slack"]
+  },
+  "testedAgainst": "Written from the published tool list (@modelcontextprotocol/server-slack@2025.4.25 dist/index.js, read 2026-12-22). Untested against the real service.",
+  "toolListSource": "@modelcontextprotocol/server-slack 2025.4.25 (archived and deprecated on npm), dist/index.js, read 2026-12-22",
+  "reads": [
+    "slack_list_channels",
+    "slack_get_channel_history",
+    "slack_get_thread_replies",
+    "slack_get_users",
+    "slack_get_user_profile"
+  ],
+  "writes": [
+    "slack_post_message",
+    "slack_reply_to_thread",
+    "slack_add_reaction"
+  ],
+  "tools": {
+    "slack_post_message": {
+      "undo": false,
+      "stays": [
+        "The message is posted in $args.channel_id and members were notified. This server has no tool to delete a message."
+      ]
+    },
+    "slack_reply_to_thread": {
+      "undo": false,
+      "stays": [
+        "The reply is posted in the thread and its followers were notified. This server has no tool to delete a message."
+      ]
+    },
+    "slack_add_reaction": {
+      "undo": false,
+      "stays": [
+        "The reaction stays. This server has no tool to remove a reaction."
+      ]
+    }
+  }
+}

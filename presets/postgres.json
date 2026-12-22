@@ -1,0 +1,30 @@
+{
+  "name": "postgres",
+  "title": "Postgres MCP Pro (crystaldba/postgres-mcp)",
+  "match": {
+    "serverInfoNames": ["postgres-mcp"],
+    "packages": ["postgres-mcp"]
+  },
+  "testedAgainst": "Written from the published tool list (crystaldba/postgres-mcp src/postgres_mcp/server.py on main, version 0.3.0, read 2026-12-22). Untested against the real service.",
+  "toolListSource": "postgres-mcp 0.3.0, src/postgres_mcp/server.py on crystaldba/postgres-mcp main, read 2026-12-22",
+  "reads": [
+    "list_schemas",
+    "list_objects",
+    "get_object_details",
+    "explain_query",
+    "analyze_workload_indexes",
+    "analyze_query_indexes",
+    "analyze_db_health",
+    "get_top_queries"
+  ],
+  "tools": {
+    "execute_sql": {
+      "dedupeWindow": 0,
+      "undo": false,
+      "stays": [
+        "The statement ran. There is no general inverse for SQL."
+      ],
+      "note": "Identical queries are not answered from memory, because SELECTs go through this tool too. Pass an idempotency_key for statements that change data."
+    }
+  }
+}

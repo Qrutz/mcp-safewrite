@@ -1,0 +1,114 @@
+{
+  "name": "notion-hosted",
+  "title": "Notion (hosted MCP server)",
+  "match": {
+    "urls": ["mcp.notion.com"]
+  },
+  "testedAgainst": "Written from the published tool list (developers.notion.com tools-faqs and tool reference pages, fetched 2026-12-22). Untested against the real service.",
+  "toolListSource": "developers.notion.com/guides/mcp/tools-faqs.md and tools-*-reference.md, fetched 2026-12-22. Tool names verified, argument names only partly documented.",
+  "reads": [
+    "notion-search",
+    "notion-ai-search",
+    "notion-connector-search",
+    "notion-fetch",
+    "notion-list-pages",
+    "notion-list-page-backlinks",
+    "notion-query-meeting-notes",
+    "notion-query-data-sources",
+    "notion-get-self",
+    "notion-get-teams",
+    "notion-get-groups",
+    "notion-get-users",
+    "notion-get-tool-access",
+    "notion-get-comments",
+    "notion-get-suggested-edit",
+    "notion-get-version-changes",
+    "notion-view-version",
+    "notion-get-async-task",
+    "notion-get-file-content",
+    "notion-get-file-download-urls",
+    "notion-download-attachment",
+    "notion-get-enabled-skills",
+    "notion-download-skill",
+    "notion-memory-search",
+    "notion-search-agents",
+    "notion-search-sessions",
+    "notion-query-sessions",
+    "notion-get-session-status",
+    "notion-list-session-events",
+    "notion-read-session-event",
+    "notion-wait-session",
+    "notion-calendar-list-calendars",
+    "notion-calendar-list-calendar-resources",
+    "notion-calendar-list-contacts",
+    "notion-calendar-list-coworkers-events",
+    "notion-calendar-list-events"
+  ],
+  "writes": [
+    "notion-create-pages",
+    "notion-update-page",
+    "notion-move-pages",
+    "notion-duplicate-page",
+    "notion-delete-pages",
+    "notion-restore-pages",
+    "notion-restore-version",
+    "notion-create-meeting-note",
+    "notion-link-meeting-note-to-calendar-event",
+    "notion-create-comment",
+    "notion-update-comment",
+    "notion-delete-comment",
+    "notion-set-discussion-resolved",
+    "notion-set-comment-reaction",
+    "notion-create-suggested-edit",
+    "notion-resolve-suggested-edit",
+    "notion-create-database",
+    "notion-convert-to-meetings-database",
+    "notion-update-data-source",
+    "notion-create-view",
+    "notion-update-view",
+    "notion-delete-databases",
+    "notion-create-file-upload",
+    "notion-create-attachment",
+    "notion-create-folder",
+    "notion-update-folder",
+    "notion-convert-page-to-skill",
+    "notion-upload-skill",
+    "notion-update-enabled-skills",
+    "notion-spawn-session",
+    "notion-send-message-to-session",
+    "notion-stop-session",
+    "notion-calendar-create-events",
+    "notion-calendar-update-events",
+    "notion-calendar-cancel-events"
+  ],
+  "tools": {
+    "notion-delete-pages": {
+      "note": "Nothing is deleted until the call carries user_confirmed: true. Deleted pages go to the trash and notion-restore-pages takes them back."
+    },
+    "notion-delete-databases": {
+      "note": "Nothing is deleted until the call carries user_confirmed: true."
+    },
+    "notion-restore-version": {
+      "note": "A call without user_confirmed only previews. The call with user_confirmed: true does the restore."
+    },
+    "notion-calendar-create-events": {
+      "undo": false,
+      "stays": [
+        "Invitations for the event may already have gone out to its attendees."
+      ]
+    },
+    "notion-calendar-cancel-events": {
+      "undo": false,
+      "stays": [
+        "Attendees may already have been told the event is cancelled."
+      ]
+    },
+    "notion-send-message-to-session": {
+      "dedupeWindow": 0,
+      "undo": false,
+      "stays": [
+        "The agent session received the message and may have acted on it."
+      ]
+    }
+  }
+}

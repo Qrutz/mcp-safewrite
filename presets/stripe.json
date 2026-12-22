@@ -1,0 +1,70 @@
+{
+  "name": "stripe",
+  "title": "Stripe (hosted MCP server)",
+  "match": {
+    "packages": ["@stripe/mcp"],
+    "urls": ["mcp.stripe.com"]
+  },
+  "testedAgainst": "Written from the published tool list (docs.stripe.com/mcp, fetched 2026-12-22). Untested against the real service.",
+  "toolListSource": "docs.stripe.com/mcp tool table, fetched 2026-12-22. Tool names verified, argument names and result shapes not published.",
+  "reads": [
+    "stripe_api_search",
+    "stripe_api_details",
+    "stripe_api_read",
+    "get_stripe_account_info",
+    "stripe_analytics",
+    "stripe_directory_search",
+    "get_balance_summary",
+    "search_stripe_documentation",
+    "stripe_implementation_planner"
+  ],
+  "writes": [
+    "stripe_api_write",
+    "atlas_company_formation",
+    "convert_currency",
+    "send_money",
+    "setup_recipient",
+    "transfer_money",
+    "send_stripe_feedback"
+  ],
+  "tools": {
+    "stripe_api_write": {
+      "dedupeWindow": 0,
+      "undo": false,
+      "stays": [
+        "The Stripe API call ran. Refunds, charges and customers cannot be taken back through this server."
+      ],
+      "note": "Some calls first answer with a confirmation link and must be repeated after the person confirms, so identical calls are sent again. Pass an idempotency_key to make a retry safe."
+    },
+    "send_money": {
+      "dedupeWindow": 0,
+      "undo": false,
+      "stays": [
+        "Money that left the account cannot be called back through this server."
+      ],
+      "note": "The first call may answer with a confirmation link, and the same call is repeated after the person confirms. Pass an idempotency_key to make a retry safe."
+    },
+    "transfer_money": {
+      "dedupeWindow": 0,
+      "undo": false,
+      "stays": [
+        "Money that moved cannot be moved back through this server."
+      ],
+      "note": "The first call may answer with a confirmation link, and the same call is repeated after the person confirms. Pass an idempotency_key to make a retry safe."
+    },
+    "convert_currency": {
+      "dedupeWindow": 0,
+      "undo": false,
+      "stays": [
+        "The conversion ran at the rate of that moment. Converting back gives a different amount."
+      ],
+      "note": "The first call may answer with a confirmation link, and the same call is repeated after the person confirms. Pass an idempotency_key to make a retry safe."
+    },
+    "send_stripe_feedback": {
+      "undo": false,
+      "stays": [
+        "The feedback reached Stripe."
+      ]
+    }
+  }
+}

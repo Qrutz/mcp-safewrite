@@ -1,0 +1,248 @@
+{
+  "name": "resend",
+  "title": "Resend email (official resend-mcp)",
+  "match": {
+    "serverInfoNames": ["resend"],
+    "packages": ["resend-mcp"],
+    "urls": ["mcp.resend.com"]
+  },
+  "testedAgainst": "Written from the published tool list (resend-mcp@2.39.2 dist/tools/*.js, read 2026-12-22). Untested against the real service.",
+  "toolListSource": "resend-mcp 2.39.2 (published 2026-12-21), dist/tools/*.js, 141 tools, read 2026-12-22",
+  "reads": [
+    "get-automation",
+    "get-automation-runs",
+    "get-broadcast",
+    "get-contact",
+    "get-contact-import",
+    "get-contact-property",
+    "get-domain",
+    "get-domain-claim",
+    "get-domain-connect-link",
+    "get-email",
+    "get-email-metrics",
+    "get-inbox",
+    "get-inbox-agent",
+    "get-inbox-draft",
+    "get-inbox-thread",
+    "get-inbox-thread-email",
+    "get-log",
+    "get-received-email",
+    "get-received-email-attachment",
+    "get-segment",
+    "get-sent-email-attachment",
+    "get-suppression",
+    "get-template",
+    "get-tiptap-json-content",
+    "get-topic",
+    "get-usage",
+    "get-webhook",
+    "get-webhook-event",
+    "list-api-keys",
+    "list-broadcast-clicked-links",
+    "list-broadcast-recipients",
+    "list-broadcasts",
+    "list-contact-imports",
+    "list-contact-properties",
+    "list-contact-segments",
+    "list-contact-topics",
+    "list-contacts",
+    "list-domains",
+    "list-emails",
+    "list-inbox-drafts",
+    "list-inbox-labels",
+    "list-inbox-thread-emails",
+    "list-inbox-threads",
+    "list-inboxes",
+    "list-logs",
+    "list-oauth-grants",
+    "list-received-email-attachments",
+    "list-received-emails",
+    "list-segments",
+    "list-sent-email-attachments",
+    "list-suppressions",
+    "list-templates",
+    "list-topics",
+    "list-webhook-event-attempts",
+    "list-webhook-events",
+    "list-webhooks",
+    "search-inbox-threads"
+  ],
+  "writes": [
+    "add-contact-to-segment",
+    "add-inbox-thread-labels",
+    "add-suppression",
+    "batch-add-suppressions",
+    "batch-remove-suppressions",
+    "cancel-automation-run",
+    "cancel-broadcast",
+    "cancel-email",
+    "compose-broadcast",
+    "compose-template",
+    "connect-to-editor",
+    "create-api-key",
+    "create-automation",
+    "create-broadcast",
+    "create-contact",
+    "create-contact-import",
+    "create-contact-property",
+    "create-domain",
+    "create-domain-claim",
+    "create-inbox",
+    "create-inbox-draft",
+    "create-inbox-label",
+    "create-segment",
+    "create-template",
+    "create-topic",
+    "create-webhook",
+    "disconnect-from-editor",
+    "duplicate-automation",
+    "duplicate-broadcast",
+    "duplicate-template",
+    "enable-forge",
+    "forward-inbox-thread-email",
+    "manage-events",
+    "publish-template",
+    "remove-api-key",
+    "remove-automation",
+    "remove-broadcast",
+    "remove-contact",
+    "remove-contact-from-segment",
+    "remove-contact-property",
+    "remove-domain",
+    "remove-inbox",
+    "remove-inbox-draft",
+    "remove-inbox-label",
+    "remove-inbox-thread",
+    "remove-inbox-thread-label",
+    "remove-segment",
+    "remove-suppression",
+    "remove-template",
+    "remove-topic",
+    "remove-webhook",
+    "replay-webhook-event",
+    "reply-to-inbox-thread-email",
+    "retry-automation-run",
+    "revoke-oauth-grant",
+    "rotate-webhook-signing-secret",
+    "send-batch-emails",
+    "send-broadcast",
+    "send-email",
+    "send-event",
+    "send-inbox-draft",
+    "send-new-inbox-email",
+    "set-inbox-thread-labels",
+    "share-email",
+    "stop-automation",
+    "update-api-key",
+    "update-automation",
+    "update-broadcast",
+    "update-contact",
+    "update-contact-property",
+    "update-contact-topics",
+    "update-domain",
+    "update-email",
+    "update-inbox",
+    "update-inbox-agent",
+    "update-inbox-draft",
+    "update-inbox-label",
+    "update-inbox-thread",
+    "update-segment",
+    "update-template",
+    "update-topic",
+    "update-webhook",
+    "verify-domain",
+    "verify-domain-claim"
+  ],
+  "tools": {
+    "send-email": {
+      "unique": ["idempotencyKey"],
+      "undo": false,
+      "stays": [
+        "The email went to $args.to. A sent email cannot be called back.",
+        "An email scheduled for later can still be cancelled with cancel-email and the id in the answer."
+      ],
+      "note": "Pass idempotencyKey and Resend itself refuses a second send with the same key; the proxy holds the same rule."
+    },
+    "send-batch-emails": {
+      "unique": ["idempotencyKey"],
+      "undo": false,
+      "stays": [
+        "Every email in the batch went out. A sent email cannot be called back."
+      ],
+      "note": "Pass idempotencyKey and Resend itself refuses a second batch with the same key; the proxy holds the same rule."
+    },
+    "send-broadcast": {
+      "undo": false,
+      "stays": [
+        "The broadcast went to every contact in its segment, or is scheduled to. A scheduled broadcast can be cancelled with cancel-broadcast until it goes out."
+      ]
+    },
+    "send-inbox-draft": {
+      "undo": false,
+      "stays": [
+        "The draft was sent as an email. A sent email cannot be called back."
+      ]
+    },
+    "send-new-inbox-email": {
+      "undo": false,
+      "stays": [
+        "The email was sent. A sent email cannot be called back."
+      ]
+    },
+    "reply-to-inbox-thread-email": {
+      "undo": false,
+      "stays": [
+        "The reply was sent. A sent email cannot be called back."
+      ]
+    },
+    "forward-inbox-thread-email": {
+      "undo": false,
+      "stays": [
+        "The email was forwarded. A sent email cannot be called back."
+      ]
+    },
+    "send-event": {
+      "undo": false,
+      "stays": [
+        "Automations that listen for this event may have started and sent email."
+      ]
+    },
+    "replay-webhook-event": {
+      "dedupeWindow": 0,
+      "undo": false,
+      "stays": [
+        "The webhook endpoint received the event again."
+      ]
+    },
+    "create-api-key": {
+      "undo": false,
+      "stays": [
+        "The new API key works until it is removed with remove-api-key."
+      ]
+    },
+    "remove-api-key": {
+      "undo": false,
+      "stays": [
+        "The API key no longer works. Anything that used it fails until it gets a new key."
+      ]
+    },
+    "rotate-webhook-signing-secret": {
+      "undo": false,
+      "stays": [
+        "The old signing secret no longer verifies webhooks. Receivers need the new one."
+      ]
+    },
+    "revoke-oauth-grant": {
+      "undo": false,
+      "stays": [
+        "The OAuth grant is revoked. The app has to be authorized again."
+      ]
+    },
+    "remove-domain": {
+      "undo": false,
+      "stays": [
+        "The domain is removed. Adding it again needs new DNS verification."
+      ]
+    }
+  }
+}

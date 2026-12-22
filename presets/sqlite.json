@@ -1,0 +1,33 @@
+{
+  "name": "sqlite",
+  "title": "SQLite (archived MCP reference server, Python)",
+  "match": {
+    "serverInfoNames": ["sqlite"],
+    "packages": ["mcp-server-sqlite"]
+  },
+  "testedAgainst": "Written from the published tool list (modelcontextprotocol/servers-archived src/sqlite/src/mcp_server_sqlite/server.py, PyPI mcp-server-sqlite 2025.4.25, read 2026-12-22). Untested against the real service.",
+  "toolListSource": "mcp-server-sqlite 2025.4.25, server.py on modelcontextprotocol/servers-archived main, read 2026-12-22",
+  "reads": ["read_query", "list_tables", "describe_table"],
+  "writes": ["write_query", "create_table", "append_insight"],
+  "tools": {
+    "write_query": {
+      "undo": false,
+      "stays": [
+        "The statement ran. There is no general inverse for SQL, and the server does not return the ids of changed rows."
+      ],
+      "note": "An identical statement within 10 minutes is answered from the first run. For statements that are meant to run again, such as an increment, pass a new idempotency_key."
+    },
+    "create_table": {
+      "undo": false,
+      "stays": [
+        "The table exists. Dropping it needs write_query with DROP TABLE."
+      ]
+    },
+    "append_insight": {
+      "undo": false,
+      "stays": [
+        "The insight is in the server's memo until the server stops. Nothing is written to the database."
+      ]
+    }
+  }
+}

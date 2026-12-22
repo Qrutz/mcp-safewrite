@@ -1,0 +1,178 @@
+{
+  "name": "sentry",
+  "title": "Sentry (official @sentry/mcp-server)",
+  "match": {
+    "serverInfoNames": ["Sentry MCP"],
+    "packages": ["@sentry/mcp-server"],
+    "urls": ["mcp.sentry.dev"]
+  },
+  "testedAgainst": "Written from the published tool list (@sentry/mcp-server@4.9.0 bundle and getsentry/sentry-mcp toolDefinitions.json, read 2026-12-22). Untested against the real service.",
+  "toolListSource": "@sentry/mcp-server 4.9.0 (published 2026-12-18), dist/sentry-mcp.cjs, and getsentry/sentry-mcp main as of 2026-12-22",
+  "reads": [
+    "whoami",
+    "get_sentry_mcp_info",
+    "find_organizations",
+    "find_projects",
+    "find_teams",
+    "find_project_members",
+    "find_releases",
+    "find_dsns",
+    "find_alert_rules",
+    "find_dashboards",
+    "find_dropped_events",
+    "find_metric_monitors",
+    "find_monitors",
+    "find_uptime_monitors",
+    "find_related_issues",
+    "find_inbox_items",
+    "get_issue_details",
+    "get_issue_activity",
+    "get_issue_breadcrumbs",
+    "get_issue_tag_values",
+    "get_issue_user_reports",
+    "get_event_stacktrace",
+    "get_event_attachment",
+    "get_trace_details",
+    "get_span_details",
+    "get_profile",
+    "get_profile_details",
+    "get_replay_details",
+    "get_release_details",
+    "get_alert_options",
+    "get_alert_rule",
+    "get_dashboard_details",
+    "get_explore_saved_query",
+    "get_metric_monitor_details",
+    "get_monitor_details",
+    "get_uptime_monitor_details",
+    "get_latest_base_snapshot",
+    "get_snapshot",
+    "get_snapshot_image",
+    "get_sentry_resource",
+    "get_agent_conversation_details",
+    "get_ai_conversation_details",
+    "get_doc",
+    "search_docs",
+    "search_issues",
+    "search_issue_events",
+    "search_events",
+    "search_errors",
+    "search_logs",
+    "search_metrics",
+    "search_traces",
+    "search_profiles",
+    "search_replays",
+    "search_attributes",
+    "search_agent_conversations",
+    "search_agent_names",
+    "search_ai_conversations",
+    "render_issue_chart",
+    "render_sentry_chart"
+  ],
+  "writes": [
+    "update_issue",
+    "add_issue_note",
+    "link_issue",
+    "unlink_issue",
+    "analyze_issue_with_seer",
+    "create_team",
+    "create_project",
+    "update_project",
+    "add_team_to_project",
+    "remove_team_from_project",
+    "create_dsn",
+    "update_dsn",
+    "create_alert_rule",
+    "update_alert_rule",
+    "delete_alert_rule",
+    "create_dashboard",
+    "update_dashboard",
+    "delete_dashboard",
+    "create_metric_monitor",
+    "update_metric_monitor",
+    "delete_metric_monitor",
+    "create_monitor",
+    "delete_monitor_environment",
+    "create_uptime_monitor",
+    "update_uptime_monitor",
+    "delete_uptime_monitor",
+    "create_explore_saved_query",
+    "update_explore_saved_query",
+    "approve_snapshot",
+    "onboarding_status_update",
+    "submit_feedback_to_sentry_team",
+    "update_attribute"
+  ],
+  "tools": {
+    "create_dashboard": {
+      "undo": {
+        "tool": "delete_dashboard",
+        "args": { "organizationSlug": "$args.organizationSlug", "dashboardId": "$result.dashboard.id" }
+      }
+    },
+    "create_alert_rule": {
+      "undo": {
+        "tool": "delete_alert_rule",
+        "args": { "organizationSlug": "$args.organizationSlug", "ruleId": "$result.alertRule.id" }
+      },
+      "stays": [
+        "Notifications the alert sent before the undo stay sent."
+      ]
+    },
+    "create_uptime_monitor": {
+      "undo": {
+        "tool": "delete_uptime_monitor",
+        "args": {
+          "organizationSlug": "$args.organizationSlug",
+          "projectSlug": "$args.projectSlug",
+          "uptimeMonitorId": "$result.monitor.id"
+        }
+      },
+      "stays": [
+        "Checks the monitor already made against $args.url stay made."
+      ]
+    },
+    "update_issue": {
+      "undo": false,
+      "stays": [
+        "The issue change is visible in Sentry, and assignees or subscribers may have been notified."
+      ]
+    },
+    "add_issue_note": {
+      "undo": false,
+      "stays": [
+        "The note is on the issue and subscribers may have been notified. This server has no tool to delete a note."
+      ]
+    },
+    "analyze_issue_with_seer": {
+      "undo": false,
+      "stays": [
+        "Seer ran its analysis, which counts against the organization's Seer usage."
+      ]
+    },
+    "create_team": {
+      "undo": false,
+      "stays": [
+        "The team $args.name exists. This server has no tool to delete a team."
+      ]
+    },
+    "create_project": {
+      "undo": false,
+      "stays": [
+        "The project $args.name exists. This server has no tool to delete a project."
+      ]
+    },
+    "create_dsn": {
+      "undo": false,
+      "stays": [
+        "The new client key works until it is turned off with update_dsn. This server cannot delete keys."
+      ]
+    },
+    "submit_feedback_to_sentry_team": {
+      "undo": false,
+      "stays": [
+        "The feedback reached the Sentry team."
+      ]
+    }
+  }
+}

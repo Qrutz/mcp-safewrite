@@ -1,0 +1,160 @@
+{
+  "name": "supabase",
+  "title": "Supabase (official @supabase/mcp-server-supabase)",
+  "match": {
+    "serverInfoNames": ["supabase"],
+    "packages": ["@supabase/mcp-server-supabase"],
+    "urls": ["mcp.supabase.com"]
+  },
+  "testedAgainst": "Written from the published tool list (@supabase/mcp-server-supabase@0.22.0 dist and supabase-community/supabase-mcp source, read 2026-12-22). Untested against the real service.",
+  "toolListSource": "@supabase/mcp-server-supabase 0.22.0 (published 2026-12-16), dist/*.js, read 2026-12-22",
+  "reads": [
+    "list_organizations",
+    "get_organization",
+    "list_projects",
+    "get_project",
+    "get_cost",
+    "confirm_cost",
+    "list_tables",
+    "list_extensions",
+    "list_migrations",
+    "get_logs",
+    "query_logs",
+    "get_issues",
+    "show_issues",
+    "app_paginate_issues",
+    "app_get_issue",
+    "get_advisors",
+    "get_project_url",
+    "get_publishable_keys",
+    "generate_typescript_types",
+    "search_docs",
+    "list_edge_functions",
+    "get_edge_function",
+    "list_branches",
+    "list_notebooks",
+    "get_notebook",
+    "list_storage_buckets",
+    "get_storage_config"
+  ],
+  "writes": [
+    "execute_sql",
+    "apply_migration",
+    "create_project",
+    "pause_project",
+    "restore_project",
+    "create_branch",
+    "delete_branch",
+    "merge_branch",
+    "rebase_branch",
+    "reset_branch",
+    "deploy_edge_function",
+    "create_edge_function_secret",
+    "update_storage_config",
+    "create_notebook",
+    "run_notebook",
+    "delete_notebook",
+    "submit_feedback",
+    "delete_feedback"
+  ],
+  "tools": {
+    "execute_sql": {
+      "dedupeWindow": 0,
+      "undo": false,
+      "stays": [
+        "The statement ran. There is no general inverse for SQL."
+      ],
+      "note": "Identical queries are not answered from memory, because SELECTs go through this tool too. Pass an idempotency_key for statements that change data."
+    },
+    "apply_migration": {
+      "undo": false,
+      "stays": [
+        "The migration $args.name is applied and recorded. Taking it back needs a new migration that reverses it."
+      ]
+    },
+    "create_project": {
+      "undo": false,
+      "stays": [
+        "The project $args.name exists and is billed. This server has no tool to delete a project; pause_project stops it."
+      ]
+    },
+    "pause_project": {
+      "undo": { "tool": "restore_project", "args": { "project_id": "$args.project_id" } },
+      "stays": [
+        "The project was offline while it was paused."
+      ]
+    },
+    "restore_project": {
+      "undo": { "tool": "pause_project", "args": { "project_id": "$args.project_id" } }
+    },
+    "create_branch": {
+      "undo": { "tool": "delete_branch", "args": { "branch_id": "$result.id" } },
+      "stays": [
+        "The branch is billed for the time it existed."
+      ]
+    },
+    "delete_branch": {
+      "undo": false,
+      "stays": [
+        "The branch and its database are gone."
+      ]
+    },
+    "merge_branch": {
+      "undo": false,
+      "stays": [
+        "The branch's migrations and edge functions are applied to the main project."
+      ]
+    },
+    "rebase_branch": {
+      "undo": false,
+      "stays": [
+        "The branch now has the main project's newer migrations."
+      ]
+    },
+    "reset_branch": {
+      "undo": false,
+      "stays": [
+        "The branch was reset and data written to it since is gone."
+      ]
+    },
+    "deploy_edge_function": {
+      "undo": false,
+      "stays": [
+        "The new code of $args.name is live. Going back means deploying the old files again."
+      ]
+    },
+    "create_edge_function_secret": {
+      "undo": false,
+      "stays": [
+        "The secret $args.name is set. This server cannot read or delete it."
+      ]
+    },
+    "update_storage_config": {
+      "undo": false,
+      "stays": [
+        "The storage settings are changed."
+      ]
+    },
+    "create_notebook": {
+      "undo": { "tool": "delete_notebook", "args": { "project_id": "$args.project_id", "notebook_id": "$result.id" } }
+    },
+    "run_notebook": {
+      "undo": false,
+      "stays": [
+        "The SQL in the notebook ran. There is no general inverse for SQL."
+      ]
+    },
+    "delete_notebook": {
+      "undo": false,
+      "stays": [
+        "The notebook is gone. Creating it again gives it a new id."
+      ]
+    },
+    "submit_feedback": {
+      "undo": false,
+      "stays": [
+        "The feedback reached Supabase. The delete token in the answer is redacted in the proxy log, so undo cannot use it; copy it from the answer to withdraw the feedback with delete_feedback."
+      ]
+    }
+  }
+}

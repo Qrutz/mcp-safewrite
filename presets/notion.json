@@ -1,0 +1,107 @@
+{
+  "name": "notion",
+  "title": "Notion (local @notionhq/notion-mcp-server)",
+  "match": {
+    "serverInfoNames": ["Notion API"],
+    "packages": ["@notionhq/notion-mcp-server"]
+  },
+  "testedAgainst": "Written from the published tool list (@notionhq/notion-mcp-server@2.7.0 bundled OpenAPI spec and proxy source, read 2026-12-22). Untested against the real service.",
+  "toolListSource": "@notionhq/notion-mcp-server 2.7.0, scripts/notion-openapi.json (spec 2.0.0), read 2026-12-22",
+  "reads": [
+    "API-get-user",
+    "API-get-users",
+    "API-get-self",
+    "API-post-search",
+    "API-get-block-children",
+    "API-retrieve-a-block",
+    "API-retrieve-a-page",
+    "API-retrieve-a-page-property",
+    "API-retrieve-a-comment",
+    "API-query-data-source",
+    "API-retrieve-a-data-source",
+    "API-list-data-source-templates",
+    "API-retrieve-a-database",
+    "API-retrieve-page-markdown"
+  ],
+  "writes": [
+    "API-post-page",
+    "API-patch-page",
+    "API-move-page",
+    "API-update-page-markdown",
+    "API-patch-block-children",
+    "API-update-a-block",
+    "API-delete-a-block",
+    "API-create-a-comment",
+    "API-create-a-data-source",
+    "API-update-a-data-source"
+  ],
+  "tools": {
+    "API-post-page": {
+      "undo": { "tool": "API-patch-page", "args": { "page_id": "$result.id", "in_trash": true } },
+      "stays": [
+        "Undo moves the page to Notion's trash. It stays there until the trash is emptied.",
+        "People mentioned in the page were already notified."
+      ],
+      "note": "This server returns Notion API errors as normal results, so check the answer for \"status\": \"error\"."
+    },
+    "API-patch-page": {
+      "undo": false,
+      "stays": [
+        "The page properties are changed. Some properties Notion returns cannot be written back, so there is no exact undo."
+      ],
+      "note": "This server returns Notion API errors as normal results, so check the answer for \"status\": \"error\"."
+    },
+    "API-move-page": {
+      "undo": {
+        "restore": {
+          "read": { "tool": "API-retrieve-a-page", "args": { "page_id": "$args.page_id" } },
+          "write": { "tool": "API-move-page", "args": { "page_id": "$args.page_id", "parent": "$prior.parent" } }
+        }
+      },
+      "stays": [
+        "Undo puts the page back under its old parent, but not at its old position among the other pages there."
+      ],
+      "note": "Undo is refused if the page changed after the move."
+    },
+    "API-update-page-markdown": {
+      "undo": false,
+      "stays": [
+        "The page content is replaced. Writing the old Markdown back would create new blocks with new ids, so there is no exact undo."
+      ]
+    },
+    "API-patch-block-children": {
+      "undo": false,
+      "stays": [
+        "The new blocks stay on the page. Removing them needs one API-delete-a-block call per id in the result."
+      ]
+    },
+    "API-update-a-block": {
+      "undo": false,
+      "stays": [
+        "The block content is changed."
+      ]
+    },
+    "API-delete-a-block": {
+      "undo": { "tool": "API-update-a-block", "args": { "block_id": "$args.block_id", "archived": false } },
+      "note": "Notion moves deleted blocks to the trash, and undo takes the block back out."
+    },
+    "API-create-a-comment": {
+      "undo": false,
+      "stays": [
+        "The comment is posted and people in the discussion were notified. The Notion API has no delete for comments."
+      ]
+    },
+    "API-create-a-data-source": {
+      "undo": false,
+      "stays": [
+        "The data source exists. The Notion API has no delete for data sources."
+      ]
+    },
+    "API-update-a-data-source": {
+      "undo": false,
+      "stays": [
+        "The data source schema is changed. Removed properties lose their values."
+      ]
+    }
+  }
+}

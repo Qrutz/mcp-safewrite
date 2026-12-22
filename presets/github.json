@@ -1,0 +1,258 @@
+{
+  "name": "github",
+  "title": "GitHub (official github-mcp-server)",
+  "match": {
+    "serverInfoNames": ["github-mcp-server"],
+    "packages": ["github-mcp-server", "ghcr.io/github/github-mcp-server"],
+    "urls": ["api.githubcopilot.com"]
+  },
+  "testedAgainst": "Written from the published tool list (github/github-mcp-server tool snapshots at commit 82ef04a, read 2026-12-22, release v2.4.1). Untested against the real service.",
+  "toolListSource": "github/github-mcp-server pkg/github/__toolsnaps__ at commit 82ef04ac94443c79e70bb409e2f844ae4a03c8ba (2026-12-22), plus the remote-only tools named in its README",
+  "reads": [
+    "actions_get",
+    "actions_list",
+    "custom_properties_read",
+    "find_duplicate",
+    "get_automation",
+    "get_automation_group",
+    "get_automation_revision",
+    "get_automations_configuration_for_repository",
+    "get_code_quality_finding",
+    "get_code_scanning_alert",
+    "get_commit",
+    "get_copilot_space",
+    "get_copilot_task_status",
+    "get_dependabot_alert",
+    "get_discussion",
+    "get_discussion_comments",
+    "get_file_blame",
+    "get_file_contents",
+    "get_gist",
+    "get_global_security_advisory",
+    "get_job_logs",
+    "get_label",
+    "get_latest_release",
+    "get_me",
+    "get_notification_details",
+    "get_release_by_tag",
+    "get_repository_tree",
+    "get_secret_scanning_alert",
+    "get_tag",
+    "get_team_members",
+    "get_teams",
+    "github_support_docs_search",
+    "issue_artifact_read",
+    "issue_dependency_read",
+    "issue_read",
+    "list_automation_groups",
+    "list_automation_revisions",
+    "list_automations",
+    "list_available_automation_tools",
+    "list_available_automation_triggers",
+    "list_branches",
+    "list_code_quality_findings",
+    "list_code_scanning_alerts",
+    "list_commits",
+    "list_copilot_spaces",
+    "list_dependabot_alerts",
+    "list_discussion_categories",
+    "list_discussions",
+    "list_gists",
+    "list_global_security_advisories",
+    "list_issue_fields",
+    "list_issue_types",
+    "list_issues",
+    "list_label",
+    "list_notifications",
+    "list_org_repository_security_advisories",
+    "list_pull_requests",
+    "list_releases",
+    "list_repository_collaborators",
+    "list_repository_security_advisories",
+    "list_secret_scanning_alerts",
+    "list_starred_repositories",
+    "list_tags",
+    "projects_get",
+    "projects_list",
+    "pull_request_artifact_read",
+    "pull_request_read",
+    "repository_ruleset_read",
+    "search_code",
+    "search_commits",
+    "search_issues",
+    "search_orgs",
+    "search_pull_requests",
+    "search_repositories",
+    "search_users",
+    "ui_get"
+  ],
+  "writes": [
+    "actions_run_trigger",
+    "add_automation_to_group",
+    "add_comment_to_pending_review",
+    "add_issue_comment",
+    "add_issue_comment_reaction",
+    "add_issue_reaction",
+    "add_pull_request_review_comment",
+    "add_pull_request_review_comment_reaction",
+    "add_reply_to_pull_request_comment",
+    "add_sub_issue",
+    "assign_copilot_to_issue",
+    "assign_copilot_to_issue_with_intent",
+    "create_automation",
+    "create_automation_group",
+    "create_branch",
+    "create_gist",
+    "create_issue",
+    "create_or_update_file",
+    "create_pull_request",
+    "create_pull_request_review",
+    "create_pull_request_with_copilot",
+    "create_repository",
+    "create_repository_ruleset",
+    "custom_properties_write",
+    "delete_automation",
+    "delete_file",
+    "delete_pending_pull_request_review",
+    "delete_repository",
+    "discussion_comment_write",
+    "dismiss_notification",
+    "enable_pull_request_auto_merge",
+    "fork_repository",
+    "hide_issue_comment",
+    "hide_pull_request_review",
+    "hide_pull_request_review_comment",
+    "issue_artifact_write",
+    "issue_dependency_write",
+    "issue_write",
+    "label_write",
+    "manage_notification_subscription",
+    "manage_repository_notification_subscription",
+    "mark_all_notifications_read",
+    "merge_pull_request",
+    "projects_write",
+    "pull_request_artifact_write",
+    "pull_request_review_write",
+    "push_files",
+    "remove_automation_from_group",
+    "remove_issue_comment_reaction",
+    "remove_issue_reaction",
+    "remove_pull_request_review_comment_reaction",
+    "remove_sub_issue",
+    "reprioritize_sub_issue",
+    "request_copilot_review",
+    "request_pull_request_reviewers",
+    "resolve_review_thread",
+    "run_automation",
+    "set_issue_fields",
+    "star_repository",
+    "sub_issue_write",
+    "submit_pending_pull_request_review",
+    "unhide_issue_comment",
+    "unhide_pull_request_review",
+    "unhide_pull_request_review_comment",
+    "unresolve_review_thread",
+    "unstar_repository",
+    "update_automation",
+    "update_code_scanning_alert",
+    "update_dependabot_alert",
+    "update_gist",
+    "update_issue_assignees",
+    "update_issue_body",
+    "update_issue_comment",
+    "update_issue_labels",
+    "update_issue_milestone",
+    "update_issue_state",
+    "update_issue_status",
+    "update_issue_title",
+    "update_issue_type",
+    "update_pull_request",
+    "update_pull_request_body",
+    "update_pull_request_branch",
+    "update_pull_request_draft_state",
+    "update_pull_request_state",
+    "update_pull_request_title",
+    "update_secret_scanning_alert"
+  ],
+  "tools": {
+    "issue_write": {
+      "undo": false,
+      "stays": [
+        "The issue change in $args.owner/$args.repo is visible, and watchers were notified.",
+        "GitHub has no delete for issues through this server. A created issue can be closed with issue_write method update."
+      ]
+    },
+    "create_issue": {
+      "undo": false,
+      "stays": [
+        "The issue in $args.owner/$args.repo is open, and watchers were notified. This server cannot delete issues."
+      ]
+    },
+    "add_issue_comment": {
+      "undo": false,
+      "stays": [
+        "The comment on $args.owner/$args.repo #$args.issue_number is posted, and watchers were notified. This server has no tool to delete a comment."
+      ]
+    },
+    "create_pull_request": {
+      "undo": false,
+      "stays": [
+        "The pull request from $args.head into $args.base is open, and requested reviewers were notified. It can be closed with update_pull_request, not deleted."
+      ]
+    },
+    "merge_pull_request": {
+      "undo": false,
+      "stays": [
+        "Pull request #$args.pullNumber is merged into its base branch. Taking it back needs a revert commit."
+      ]
+    },
+    "create_or_update_file": {
+      "undo": false,
+      "stays": [
+        "A commit that writes $args.path is on branch $args.branch of $args.owner/$args.repo. A later commit can change it again, but this one stays in the history."
+      ]
+    },
+    "push_files": {
+      "undo": false,
+      "stays": [
+        "A commit with these files is on branch $args.branch of $args.owner/$args.repo and stays in the history."
+      ]
+    },
+    "delete_file": {
+      "undo": false,
+      "stays": [
+        "A commit that deletes $args.path is on branch $args.branch of $args.owner/$args.repo. The old content is still in the history."
+      ]
+    },
+    "create_branch": {
+      "undo": false,
+      "stays": [
+        "The branch $args.branch exists in $args.owner/$args.repo. This server has no tool to delete a branch."
+      ]
+    },
+    "create_repository": {
+      "undo": false,
+      "stays": [
+        "The repository $args.name exists."
+      ]
+    },
+    "fork_repository": {
+      "undo": false,
+      "stays": [
+        "The fork of $args.owner/$args.repo exists."
+      ]
+    },
+    "delete_repository": {
+      "undo": false,
+      "stays": [
+        "The repository $args.owner/$args.repo is deleted, with its issues, pull requests and wiki."
+      ]
+    },
+    "actions_run_trigger": {
+      "undo": false,
+      "stays": [
+        "A workflow run may have started, used runner minutes and deployed or published what the workflow does."
+      ]
+    }
+  }
+}

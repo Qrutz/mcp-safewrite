@@ -1,0 +1,86 @@
+{
+  "name": "slack",
+  "title": "Slack (korotovsky/slack-mcp-server)",
+  "match": {
+    "packages": ["slack-mcp-server"]
+  },
+  "testedAgainst": "Written from the published tool list (korotovsky/slack-mcp-server v1.3.0 source, pkg/server/server.go, and the names in the 1.3.0 darwin-arm64 binary, read 2026-12-22). Untested against the real service.",
+  "toolListSource": "korotovsky/slack-mcp-server tag v1.3.0, pkg/server/server.go, read 2026-12-22",
+  "reads": [
+    "conversations_history",
+    "conversations_replies",
+    "conversations_search_messages",
+    "conversations_unreads",
+    "channels_list",
+    "channels_me",
+    "users_search",
+    "usergroups_list",
+    "saved_list",
+    "attachment_get_data"
+  ],
+  "writes": [
+    "conversations_add_message",
+    "conversations_mark",
+    "conversations_join",
+    "conversations_leave",
+    "reactions_add",
+    "reactions_remove",
+    "usergroups_me",
+    "usergroups_create",
+    "usergroups_update",
+    "usergroups_users_update",
+    "saved_update",
+    "saved_clear_completed"
+  ],
+  "tools": {
+    "conversations_add_message": {
+      "undo": false,
+      "stays": [
+        "The message is posted in $args.channel_id and members were notified. This server has no tool to delete or edit a message."
+      ]
+    },
+    "reactions_add": {
+      "undo": {
+        "tool": "reactions_remove",
+        "args": { "channel_id": "$args.channel_id", "timestamp": "$args.timestamp", "emoji": "$args.emoji" }
+      },
+      "note": "Slack refuses a reaction you already added, so undo only ever removes the one this call added."
+    },
+    "reactions_remove": {
+      "undo": {
+        "tool": "reactions_add",
+        "args": { "channel_id": "$args.channel_id", "timestamp": "$args.timestamp", "emoji": "$args.emoji" }
+      }
+    },
+    "conversations_join": {
+      "undo": false,
+      "stays": [
+        "You are a member of $args.channel_id. Leaving with conversations_leave is not an exact undo if you were already a member."
+      ]
+    },
+    "conversations_leave": {
+      "undo": false,
+      "stays": [
+        "You left $args.channel_id, and members may see that you left."
+      ]
+    },
+    "usergroups_create": {
+      "undo": false,
+      "stays": [
+        "The user group exists. This server has no tool to delete or disable a user group."
+      ]
+    },
+    "usergroups_me": {
+      "undo": false,
+      "stays": [
+        "This one tool lists, joins and leaves by its action argument, so no single inverse fits every call."
+      ]
+    },
+    "saved_clear_completed": {
+      "undo": false,
+      "stays": [
+        "Every completed saved item is cleared."
+      ]
+    }
+  }
+}
