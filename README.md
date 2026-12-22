@@ -14,7 +14,9 @@ It runs on your machine. State is one SQLite file. There is no server to run and
 
 ## Install
 
-Node 20 or later. Put `mcp-safewrite --` in front of the command you already use to start a server.
+Node 20 or later. On Node 22.13 and later the log uses the built-in `node:sqlite`. On older Node it uses the optional `better-sqlite3` package, which npm installs with the proxy when it can. If neither is available, the proxy cannot keep its log.
+
+Put `mcp-safewrite --` in front of the command you already use to start a server.
 
 Claude Code, one line:
 
@@ -45,7 +47,15 @@ args = ["-y", "mcp-safewrite", "--", "npx", "-y", "@modelcontextprotocol/server-
 
 Tested end to end with Claude Code. The other three use the same stdio launch and are documented from their own docs. See [docs/clients.md](docs/clients.md) for file locations, name length limits and timeouts.
 
-With no config file you get the write log, protection while a call is in flight, the lost-answer rule and the 10-minute identical-call rule. For declared keys, undo, approval and more than one server, write a config file and start the proxy with it:
+With no config file you get the write log, protection while a call is in flight, the lost-answer rule, `dry_run` and the 10-minute identical-call rule. A shipped preset is applied when the server is recognised ([docs/servers.md](docs/servers.md)). The wrapped server keeps the environment your client gives the proxy. `--name` sets the server name and `--preset NAME` or `--preset none` picks a preset.
+
+To see how the proxy classifies each tool without starting it for a client:
+
+```sh
+npx -y mcp-safewrite check -- npx -y @modelcontextprotocol/server-memory
+```
+
+For declared keys, undo, approval and more than one server, write a config file and start the proxy with it:
 
 ```json
 {
@@ -118,10 +128,18 @@ Where no inverse exists, undo is refused and says what stays:
 }
 ```
 
+The refusal has this form, with the values filled in:
+
 ```text
-Undo refused for w_8hq2m1zc: send_email has no inverse.
-The email was delivered to customer@example.com.
+[mcp-safewrite] Write <id> cannot be undone: the tool send_email is declared as not undoable. Nothing was sent.
+What stays:
+- The call send_email on server <server>, made <when>.
+- Its arguments: <arguments>
+- Its result: <result>
+- The email was delivered to <the to argument>.
 ```
+
+From a terminal, `mcp-safewrite undo <id> --config <file>` starts the upstream servers, runs the same undo once and prints the answer. `--dry-run` shows the inverse call and sends nothing.
 
 See [docs/undo-agent-actions.md](docs/undo-agent-actions.md).
 
@@ -194,17 +212,17 @@ One JSON file, comments allowed. `servers` has the same shape as `mcpServers` in
 | `approval.timeout` | top | When a pending request expires | `10m` |
 | `notes` | top | Add the write id note to write results | `true` |
 
-Values may use `${VAR}` to read the proxy's environment. A missing variable stops startup and names the variable.
+A server's `args`, `env`, `url` and `headers` may use `${VAR}` to read the proxy's environment. A missing variable stops startup and names the variable. In a config file, a stdio server gets only a minimal default environment plus its `env`, so list every variable it needs there.
 
 ## The proxy's own tools
 
 | Tool | What it does |
 |---|---|
-| `recent_writes` | Lists recent writes with id, status and whether undo is available |
+| `recent_writes` | Lists recent writes, newest first, with id, status, arguments and whether undo is available. Optional `limit`, `status`, `server`, `include_dry_runs`. Also names servers that are not connected |
 | `undo_write` | Undoes one write by id. `dry_run: true` shows the inverse call and sends nothing |
 | `approval_status` | Waits again for a pending approval and returns the outcome |
 | `preview_write` | Shows what a write would do without sending it |
-| `resolve_write` | Settles a write with a lost answer: `happened` or `did_not_happen` |
+| `resolve_write` | Settles a write with a lost answer: `outcome` is `happened` or `did_not_happen` |
 
 If an upstream tool has the same name as one of these, the upstream tool is exposed as `<server>_<tool>`.
 
@@ -220,7 +238,9 @@ If an upstream tool has the same name as one of these, the upstream tool is expo
 
 - A call that failed may still have done part of its work upstream. Failure frees the key, so a retry runs again. The failure note says this.
 - Undo works only where you declared an inverse, or a preset did. Everything else is refused with a list of what stays.
-- Approval is a seat belt. `approve` refuses to run without a terminal, but an agent with a shell can pass `--force`. Do not rely on it against an agent that has shell access and wants to get around it.
+- An `idempotency_key` from the agent wins over `unique`. An agent that sends a fresh key on purpose gets a second write. The refusal for different arguments says that a new key makes a second write.
+- An approved call whose arguments held redacted values can only be sent by the proxy process that received it. If that process stopped before the approval, the call fails with a sentence that says so, and nothing is sent.
+- Approval is a seat belt. `approve` and `reject` refuse to run without a terminal, but an agent with a shell can pass `--force`. Do not rely on it against an agent that has shell access and wants to get around it.
 - Upstream servers that need an OAuth sign-in are refused with an explanation. Use a static token header if the server offers one, or run an OAuth bridge such as `mcp-remote` as a stdio upstream.
 - Upstream servers that ask the user for input in the middle of a call (elicitation) are not supported through the proxy.
 - Secrets are redacted before they reach disk. A replayed result is the stored, redacted copy, so it can differ from the original. Results over 256 KB are stored cut, and images and audio are stored as size and digest only. A replay says what is missing.
