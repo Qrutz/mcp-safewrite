@@ -85,11 +85,21 @@ export function textOf(r: ToolResultLike | undefined): string {
     .join("\n");
 }
 
-/** The first text block parsed as JSON (the upstream's own answer). */
+/**
+ * The upstream's own answer: the first text block that parses as JSON. The
+ * proxy adds its own note as a text block (after the answer on a first call,
+ * before it on a replay), so the position is not fixed.
+ */
 export function jsonOf<T = any>(r: ToolResultLike): T {
-  const first = (r.content ?? []).find((b) => b.type === "text");
-  if (!first) throw new Error(`No text block in ${JSON.stringify(r)}`);
-  return JSON.parse(String(first.text)) as T;
+  for (const b of r.content ?? []) {
+    if (b.type !== "text") continue;
+    try {
+      return JSON.parse(String(b.text)) as T;
+    } catch {
+      // the proxy's note
+    }
+  }
+  throw new Error(`No JSON text block in ${JSON.stringify(r)}`);
 }
 
 /** The write id the proxy put in its note (w_ + 8 chars), if any. */

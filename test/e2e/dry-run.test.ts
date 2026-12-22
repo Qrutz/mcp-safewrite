@@ -36,7 +36,7 @@ describeE2E("dry run", () => {
     sb = Sandbox.create("dry-preview");
     const proxy = await sb.start({ config: paymentsConfig(sb) });
     const r = await proxy.call("preview_write", { tool: "create_invoice", arguments: invoiceArgs("O-7101") });
-    expect(r.isError).toBeFalsy();
+    expect(r.isError, textOf(r)).toBeFalsy();
     expect(textOf(r)).toContain("O-7101");
     const oneOf = await proxy.call("preview_write", { tool: "adjust_balance", arguments: { customer: "cus_1", credit: 5 } });
     expect(oneOf.isError).toBeFalsy();
