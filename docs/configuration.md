@@ -25,6 +25,7 @@ The file is JSON with comments allowed. Unknown fields are an error that names t
 | `approval.wait` | number or duration | `"45s"` | How long one call waits for a decision before it answers "still pending". |
 | `approval.timeout` | number or duration | `"10m"` | When a pending request expires. |
 | `notes` | boolean | `true` | Add a text block with the write id to each write result. |
+| `$schema` | string | | Ignored. Allowed so an editor can point at a schema. |
 
 A duration is a number of milliseconds or a string like `"1500ms"`, `"90s"`, `"5m"`, `"2h"`, `"30d"`.
 
@@ -53,6 +54,10 @@ A server has either `command` (stdio) or `url` (streamable HTTP).
 | `dedupeWindow` | number or duration | top level | Identical-call window for this server. |
 | `timeout` | number or duration | `5m` writes, `60s` reads | How long to wait for an upstream answer. |
 | `tools` | object | | Per tool settings, by upstream tool name. |
+| `type` | string | | Accepted so a block copied from a client config works. `stdio`, `http`, `streamable-http`, `streamableHttp` or `sse`. It must agree with `command` or `url`. |
+| `disabled` | boolean | | `true` skips the server. |
+
+A server name may hold letters, digits, `_`, `-` and `.`, and must start with a letter or digit.
 
 ```jsonc
 "billing": {
@@ -94,15 +99,22 @@ A config entry for a tool that does not exist upstream is a warning on stderr, n
 
 ## Environment references
 
-Any string in the config can contain `${VAR}`. It is replaced with the variable from the proxy's own environment. A missing variable stops startup with a message that names it. Use this for every secret.
+A server's `args`, `env` values, `url` and `headers` values can contain `${VAR}`. It is replaced with the variable from the proxy's own environment. A missing variable stops startup with a message that names it and where it is used. `${VAR:-default}` uses the default when the variable is unset or empty. Use this for every secret.
 
 ```jsonc
-"headers": { "Authorization": "Bearer ${CRM_TOKEN}" }
+"headers": { "Authorization": "Bearer ${CRM_TOKEN}" },
+"url": "${CRM_URL:-https://crm.example.com/mcp}"
 ```
+
+Other fields, such as `command`, `cwd` and `state`, are used as written.
+
+In the zero-config form (`-- <command>`), arguments are passed as given. Your shell has already expanded them.
 
 ## Template references
 
-`undo`, `lookup`, native `dryRun` tool calls and `stays` take templates. A template is any JSON value. A string that is a reference is replaced by the value it points to. Paths use dots, and numbers index arrays.
+`undo`, `lookup`, native `dryRun` tool calls and `stays` take templates. A template is any JSON value. A string that is exactly one reference is replaced by the value it points to and keeps its type. A reference inside a longer string is put in as text, as in `"The email was delivered to $args.to."`. Paths use dots, and numbers index arrays. When a path goes into a text block that holds JSON, the text is parsed.
+
+Templates come only from the config and presets. Arguments sent by the agent are never read as templates.
 
 | Reference | Value | Available in |
 |---|---|---|
@@ -114,7 +126,17 @@ Any string in the config can contain `${VAR}`. It is replaced with the variable 
 
 Examples: `"$args.order_id"`, `"$result.id"`, `"$result.items.0.id"`, `"$prior.status"`, `"$lookup.invoices.0"`.
 
-A reference that cannot be resolved refuses the undo and names it.
+A reference that cannot be resolved refuses the undo and names it. It never becomes an empty string. A reference to a value that was redacted or cut in the log is also reported.
+
+## How settings combine
+
+- A preset's tool entry is applied first, then your config's tool entry on top of it. `redact` lists from both are joined.
+- `timeout`: the tool's config entry, then the server, then the preset entry, then 5 minutes for writes and 60 seconds for reads.
+- `dedupeWindow`: the tool's config entry, then the server, then the preset entry, then the top level, then 10 minutes. A tool that is a write only because nothing marked it as a read, and whose name starts with a read word, gets `0` unless its own entry sets one. Reads always get `0`.
+- `approve`: the tool's config entry, then the server's `approve`, then the preset entry. Reads never wait.
+- `unique`, `dryRun`, `undo`, `stays` and `lookup` apply only to writes.
+- If a `unique` argument is missing or empty in a call, that call gets no declared key and falls back to the identical-call rule. A `unique` name that is not in the tool's input schema prints a warning.
+- `idempotency_key` longer than 200 characters is refused. A key that looks like a secret is stored as a digest.
 
 ## Classification
 
