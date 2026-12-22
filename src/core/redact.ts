@@ -28,7 +28,8 @@ const ALWAYS = /(^|_)(cvv2?|cvc2?|card_?number|cardnumber|pan|ssn|pin|pin_?code|
 const SECRETISH =
   /pass(word|wd|phrase)?($|_)|secret|token|api_?key|apikey|access_?key|authorization|(^|_)auth($|_)|credential|private_?key|privatekey|client_?key|signing_?key|encryption_?key|session_?id|sessionid|cookie|signature|bearer|otp($|_)|(^|_)pwd($|_)/;
 /** Names that contain "token" and are not secrets. */
-const NOT_SECRET = /^(max_|min_|num_|total_|input_|output_|prompt_|completion_)?tokens?(_count|_limit|_usage|_type)?$|^token_(count|limit|usage|type)$|^next_page_token$|^page_token$/;
+const NOT_SECRET =
+  /^(max_|min_|num_|total_|input_|output_|prompt_|completion_)tokens?(_count|_limit|_usage)?$|^tokens$|^tokens?_(count|limit|usage|type)$|^(next_|prev_|previous_)?page_token$/;
 
 function normalName(name: string): string {
   return name
@@ -78,7 +79,8 @@ const PATTERNS: Array<[RegExp, string]> = [
   [/\bAIza[0-9A-Za-z_-]{30,}/g, REDACTED],
   [/\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g, REDACTED],
   [/\b(re|hf|npm|pat|key|secret|tok)_[A-Za-z0-9]{20,}/g, REDACTED],
-  [/([a-z][a-z0-9+.-]*:\/\/[^\s/:@"']+:)[^\s/@"']+@/gi, `$1${REDACTED}@`],
+  // Starts at the literal "://" and has bounded parts, so a long string costs linear time.
+  [/(:\/\/[^\s/:@"']{1,256}:)[^\s/@"']{1,256}@/g, `$1${REDACTED}@`],
   [
     /([?&;](?:access_token|refresh_token|id_token|token|api_key|apikey|key|secret|client_secret|password|passwd|pwd|signature|sig|auth)=)[^&\s"'#]+/gi,
     `$1${REDACTED}`,

@@ -17,7 +17,7 @@ export type TemplateRoot = "args" | "result" | "result_text" | "prior" | "lookup
 /** The roots a template may use. A root that is absent (not just undefined inside) does not resolve. */
 export type TemplateContext = Partial<Record<TemplateRoot, unknown>>;
 
-const REF = /\$(result_text|args|result|prior|lookup)((?:\.[A-Za-z0-9_-]+)*)/g;
+const REF = /\$(result_text|args|result|prior|lookup)(?![A-Za-z0-9_])((?:\.[A-Za-z0-9_-]+)*)/g;
 const EXACT = /^\$(result_text|args|result|prior|lookup)((?:\.[A-Za-z0-9_-]+)*)$/;
 
 export interface Resolved {
