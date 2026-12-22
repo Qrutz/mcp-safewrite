@@ -7,6 +7,7 @@
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { createInterface } from "node:readline";
 import { resolveStateDir } from "../config/state.js";
+import { openStore } from "../core/index.js";
 import type { Store, WriteFilter, WriteRecord, WriteStatus } from "../types.js";
 import {
   RESOLVE_EXPLAINED,
@@ -79,20 +80,9 @@ function defaultIO(): AdminIO {
   };
 }
 
-/**
- * Opens the real store. Imported lazily so the admin commands load even when
- * core/ is not built in, and so `--help` style paths never touch SQLite.
- */
-async function loadStore(stateDir: string): Promise<Store> {
-  const specifier = "../core/index.js";
-  let mod: { openStore?: (dir: string) => Store };
-  try {
-    mod = (await import(specifier)) as typeof mod;
-  } catch (e) {
-    throw new AdminError(`Could not load the write log store: ${(e as Error).message}`);
-  }
-  if (typeof mod.openStore !== "function") throw new AdminError("This build has no write log store (openStore is missing).");
-  return mod.openStore(stateDir);
+/** Opens the real store on the SQLite file. */
+function loadStore(stateDir: string): Store {
+  return openStore(stateDir);
 }
 
 /** An error whose message is a sentence for the person. Exit code 1, or 2 for usage. */
