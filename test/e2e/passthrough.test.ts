@@ -33,6 +33,16 @@ describeE2E("pass-through and log", () => {
     expect(after.some((r) => r.tool === "get_invoice" || r.tool === "list_invoices")).toBe(false);
   });
 
+  it("the proxy's own tools work as the very first call after start", async () => {
+    sb = Sandbox.create("first-call");
+    const proxy = await sb.start({ config: paymentsConfig(sb) });
+    // No tools/list first: an agent may call a tool it knows from an earlier session.
+    const r = await proxy.call("preview_write", { tool: "create_invoice", arguments: invoiceArgs("O-10901") });
+    expect(r.isError, textOf(r)).toBeFalsy();
+    expect(textOf(r)).toContain("O-10901");
+    expect(sb.hits()).toHaveLength(0);
+  });
+
   it("zero-config mode gives the log and the identical-call rule", async () => {
     sb = Sandbox.create("zero-config");
     const proxy = await sb.start({ args: ["--", process.execPath, PAYMENTS_STUB], env: sb.stubEnv("payments") });
@@ -64,9 +74,13 @@ describeE2E("pass-through and log", () => {
     sb = Sandbox.create("list-changed");
     const proxy = await sb.start({ config: paymentsConfig(sb) });
     expect((await proxy.listTools()).map((t) => t.name)).not.toContain("get_report");
+    // The proxy may announce its own list once at startup, when the upstream
+    // tools arrive. Count only what comes after the change upstream.
+    await sleep(1000);
+    const before = proxy.toolListChanges;
     const r = await proxy.call("enable_reports", {});
     expect(r.isError).toBeFalsy();
-    await waitFor(() => proxy.toolListChanges > 0, "notifications/tools/list_changed from the proxy", 10_000);
+    await waitFor(() => proxy.toolListChanges > before, "notifications/tools/list_changed from the proxy", 10_000);
     const names = (await proxy.listTools()).map((t) => t.name);
     expect(names).toContain("get_report");
     const report = await proxy.call("get_report", {});

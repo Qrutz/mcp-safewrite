@@ -140,6 +140,11 @@ export class ProxyHandle {
     return (await this.client.listTools()).tools;
   }
 
+  /** Waits until the proxy lists this upstream tool, that is until its server is connected. */
+  async ready(tool: string, timeoutMs = 15_000): Promise<void> {
+    await waitFor(async () => (await this.listTools()).some((t) => t.name === tool), `${this.name} to list ${tool}`, timeoutMs, 100);
+  }
+
   async call(name: string, args: Record<string, unknown> = {}, timeoutMs = 60_000): Promise<ToolResultLike> {
     return (await this.client.callTool({ name, arguments: args }, { timeout: timeoutMs })) as ToolResultLike;
   }

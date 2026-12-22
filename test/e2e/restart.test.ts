@@ -69,6 +69,29 @@ describeE2E("restart", () => {
   );
 
   it(
+    "approved while no proxy runs: approval_status as the first call after the restart sends it",
+    async () => {
+      sb = Sandbox.create("restart-approved-first");
+      const config = paymentsConfig(sb, { tools: paymentsTools({ create_invoice: { approve: true } }), top: { approval: { wait: "30s", timeout: "60s" } } });
+      const p1 = await sb.start({ config, name: "before" });
+      const waiting = p1.call("create_invoice", invoiceArgs("O-10211")).catch(asResult);
+      const row = await waitFor(async () => (await sb.log(["--status", "pending"]))[0], "a pending row", 15_000, 150);
+      await p1.kill();
+      await waiting;
+      expect((await sb.approve(row.id)).code).toBe(0);
+
+      // The agent's first call in its new session, with no tools/list before it.
+      const p2 = await sb.start({ config, name: "after" });
+      const status = await p2.call("approval_status", { id: row.id });
+      expect(status.isError, textOf(status)).toBeFalsy();
+      expect(textOf(status)).toContain("O-10211");
+      expect(sb.hitCount("create_invoice")).toBe(1);
+      expect(await sb.status(row.id)).toBe("ok");
+    },
+    SLOW,
+  );
+
+  it(
     "killed mid-approval, approved while no proxy runs: sent once after the restart, even with two proxies asking",
     async () => {
       sb = Sandbox.create("restart-approved");
@@ -86,7 +109,11 @@ describeE2E("restart", () => {
       await sleep(300);
       expect(sb.hits()).toHaveLength(0);
 
-      const [p2, p3] = await Promise.all([sb.start({ config, name: "after-a" }), sb.start({ config, name: "after-b" })]);
+      // Started one after the other (two at once on a fresh state dir is its own
+      // test), and both connected upstream before the agent asks.
+      const p2 = await sb.start({ config, name: "after-a" });
+      const p3 = await sb.start({ config, name: "after-b" });
+      await Promise.all([p2.ready("create_invoice"), p3.ready("create_invoice")]);
       sb.setFaults([{ tool: "create_invoice", mode: "delay", ms: 800 }]);
       const [a, b] = await Promise.all([p2.call("approval_status", { id: row.id }), p3.call("approval_status", { id: row.id })]);
       await waitFor(async () => (await sb.status(row.id)) === "ok", "the approved row to be ok", 20_000, 200);

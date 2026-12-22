@@ -35,6 +35,8 @@ describeE2E("dry run", () => {
   it("preview_write sends nothing, also for a tool with no injected arguments", async () => {
     sb = Sandbox.create("dry-preview");
     const proxy = await sb.start({ config: paymentsConfig(sb) });
+    // See passthrough.test.ts for preview_write as the very first call.
+    await proxy.ready("create_invoice");
     const r = await proxy.call("preview_write", { tool: "create_invoice", arguments: invoiceArgs("O-7101") });
     expect(r.isError, textOf(r)).toBeFalsy();
     expect(textOf(r)).toContain("O-7101");
