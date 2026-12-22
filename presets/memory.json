@@ -2,12 +2,20 @@
   "name": "memory",
   "title": "Memory knowledge graph (MCP reference server)",
   "match": {
-    "serverInfoNames": ["memory-server"],
-    "packages": ["@modelcontextprotocol/server-memory"]
+    "serverInfoNames": [
+      "memory-server"
+    ],
+    "packages": [
+      "@modelcontextprotocol/server-memory"
+    ]
   },
-  "testedAgainst": "Run against @modelcontextprotocol/server-memory@1.0.0 locally on 2026-12-22: live tools/list over stdio, every listed tool is classified. 2.2.4 has the same nine tools (published dist, read 2026-12-22).",
+  "testedAgainst": "Run against @modelcontextprotocol/server-memory@1.0.0 locally on 2026-12-22, through mcp-safewrite: live tools/list, create_relations with one existing and one new relation, its replay, its undo (only the new relation deleted), double undo refused, delete_relations and its restore undo, undo refused for create_entities. 2.2.4 has the same nine tools (published dist, read 2026-12-22).",
   "toolListSource": "@modelcontextprotocol/server-memory 1.0.0 (installed, live tools/list 2026-12-22) and 2.2.4 (published dist, read 2026-12-22)",
-  "reads": ["read_graph", "search_nodes", "open_nodes"],
+  "reads": [
+    "read_graph",
+    "search_nodes",
+    "open_nodes"
+  ],
   "writes": [
     "create_entities",
     "create_relations",
@@ -24,7 +32,12 @@
       ]
     },
     "create_relations": {
-      "undo": { "tool": "delete_relations", "args": { "relations": "$result.relations" } },
+      "undo": {
+        "tool": "delete_relations",
+        "args": {
+          "relations": "$result.relations"
+        }
+      },
       "note": "Undo deletes only the relations this call created, not the ones that already existed."
     },
     "add_observations": {
@@ -48,8 +61,16 @@
     "delete_relations": {
       "undo": {
         "restore": {
-          "read": { "tool": "read_graph", "args": {} },
-          "write": { "tool": "create_relations", "args": { "relations": "$prior.relations" } }
+          "read": {
+            "tool": "read_graph",
+            "args": {}
+          },
+          "write": {
+            "tool": "create_relations",
+            "args": {
+              "relations": "$prior.relations"
+            }
+          }
         }
       },
       "note": "Undo recreates the deleted relations. It is refused if anything in the graph changed since."

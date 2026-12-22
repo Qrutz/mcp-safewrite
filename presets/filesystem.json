@@ -2,10 +2,14 @@
   "name": "filesystem",
   "title": "Filesystem (MCP reference server)",
   "match": {
-    "serverInfoNames": ["secure-filesystem-server"],
-    "packages": ["@modelcontextprotocol/server-filesystem"]
+    "serverInfoNames": [
+      "secure-filesystem-server"
+    ],
+    "packages": [
+      "@modelcontextprotocol/server-filesystem"
+    ]
   },
-  "testedAgainst": "Run against @modelcontextprotocol/server-filesystem@1.0.0 locally on 2026-12-22: live tools/list over stdio, every listed tool is classified. append_file, copy_file, delete_file and delete_directory exist only in 2.5.0 and were written from its published dist, not run.",
+  "testedAgainst": "Run against @modelcontextprotocol/server-filesystem@1.0.0 locally on 2026-12-22, through mcp-safewrite: live tools/list, write_file replay, undo of an overwrite (old text back), undo refused for a new file, native edit_file dry run, undo refused after an outside change, move_file and its undo. append_file, copy_file, delete_file and delete_directory exist only in 2.5.0 and were written from its published dist, not run.",
   "toolListSource": "@modelcontextprotocol/server-filesystem 1.0.0 (installed, live tools/list 2026-12-22) and 2.5.0 (published dist, read 2026-12-22)",
   "reads": [
     "read_file",
@@ -33,22 +37,46 @@
     "write_file": {
       "undo": {
         "restore": {
-          "read": { "tool": "read_text_file", "args": { "path": "$args.path" } },
-          "write": { "tool": "write_file", "args": { "path": "$args.path", "content": "$prior.content" } }
+          "read": {
+            "tool": "read_text_file",
+            "args": {
+              "path": "$args.path"
+            }
+          },
+          "write": {
+            "tool": "write_file",
+            "args": {
+              "path": "$args.path",
+              "content": "$prior.content"
+            }
+          }
         }
       },
       "stays": [
-        "If $args.path did not exist before this write, undo cannot remove it and the file stays.",
         "Undo writes back the old text. A file that held bytes that are not UTF-8 text is not restored byte for byte."
       ],
-      "note": "Undo puts back the text the file had before this write."
+      "note": "Undo puts back the text the file had before this write. A file this call created has no earlier text, so that undo is refused."
     },
     "edit_file": {
-      "dryRun": { "arg": "dryRun", "value": true },
+      "dryRun": {
+        "arg": "dryRun",
+        "value": true
+      },
       "undo": {
         "restore": {
-          "read": { "tool": "read_text_file", "args": { "path": "$args.path" } },
-          "write": { "tool": "write_file", "args": { "path": "$args.path", "content": "$prior.content" } }
+          "read": {
+            "tool": "read_text_file",
+            "args": {
+              "path": "$args.path"
+            }
+          },
+          "write": {
+            "tool": "write_file",
+            "args": {
+              "path": "$args.path",
+              "content": "$prior.content"
+            }
+          }
         }
       },
       "stays": [
@@ -60,29 +88,55 @@
       "dedupeWindow": 0,
       "undo": {
         "restore": {
-          "read": { "tool": "read_text_file", "args": { "path": "$args.path" } },
-          "write": { "tool": "write_file", "args": { "path": "$args.path", "content": "$prior.content" } }
+          "read": {
+            "tool": "read_text_file",
+            "args": {
+              "path": "$args.path"
+            }
+          },
+          "write": {
+            "tool": "write_file",
+            "args": {
+              "path": "$args.path",
+              "content": "$prior.content"
+            }
+          }
         }
       },
       "stays": [
-        "If $args.path did not exist before, the append created it, and undo cannot remove it.",
         "Undo writes back the old text. A file that held bytes that are not UTF-8 text is not restored byte for byte."
       ],
-      "note": "Two identical appends both run. Pass an idempotency_key if a retry must not append twice."
+      "note": "Two identical appends both run. Pass an idempotency_key if a retry must not append twice. A file this call created cannot be undone."
     },
     "create_directory": {
       "undo": false,
       "stays": [
         "The directory $args.path stays, and so do any parent directories the call created."
       ],
-      "lookup": { "tool": "get_file_info", "args": { "path": "$args.path" } }
+      "lookup": {
+        "tool": "get_file_info",
+        "args": {
+          "path": "$args.path"
+        }
+      }
     },
     "move_file": {
-      "undo": { "tool": "move_file", "args": { "source": "$args.destination", "destination": "$args.source" } },
+      "undo": {
+        "tool": "move_file",
+        "args": {
+          "source": "$args.destination",
+          "destination": "$args.source"
+        }
+      },
       "note": "Undo moves the file back. It fails if something now sits at the old path."
     },
     "copy_file": {
-      "undo": { "tool": "delete_file", "args": { "path": "$args.destination" } },
+      "undo": {
+        "tool": "delete_file",
+        "args": {
+          "path": "$args.destination"
+        }
+      },
       "note": "Undo deletes the copy. The server asks for confirmation before a delete unless it runs with --allow-unconfirmed-delete."
     },
     "delete_file": {
@@ -92,7 +146,12 @@
       ]
     },
     "delete_directory": {
-      "undo": { "tool": "create_directory", "args": { "path": "$args.path" } },
+      "undo": {
+        "tool": "create_directory",
+        "args": {
+          "path": "$args.path"
+        }
+      },
       "stays": [
         "The directory comes back empty, as it was, but with default permissions."
       ]
