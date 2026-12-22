@@ -61,12 +61,16 @@ To see the log and undo from the agent:
 { "name": "undo_write", "arguments": { "id": "w_3kd9x2ab" } }
 ```
 
-To see the log from a terminal:
+From a terminal:
 
 ```sh
 npx mcp-safewrite log
 npx mcp-safewrite log w_3kd9x2ab
+npx mcp-safewrite undo w_3kd9x2ab --dry-run --config /absolute/path/to/safewrite.json
+npx mcp-safewrite undo w_3kd9x2ab --config /absolute/path/to/safewrite.json
 ```
+
+`undo` connects to the upstream servers in the config, runs the same undo as `undo_write` and prints the answer.
 
 ## What this does not cover
 

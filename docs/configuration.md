@@ -6,6 +6,16 @@ mcp-safewrite runs without a config file when you put it in front of one stdio s
 npx -y mcp-safewrite -- <the command you already run>
 ```
 
+In this form the wrapped server keeps the whole environment the client gives the proxy. Flags before `--`:
+
+| Flag | Meaning |
+|---|---|
+| `--name NAME` | The server name. Default: taken from the command, for example `server-memory` for `npx -y @modelcontextprotocol/server-memory`. |
+| `--preset NAME` | Use this shipped preset. `none` applies no preset. Default: detect. |
+| `--state DIR` | Directory of the log. |
+
+`--state` also works with `--config`, where it wins over `state` in the file.
+
 For more than one server, declared keys, undo, lookup or approval, write one JSON file and start the proxy with it:
 
 ```sh
@@ -41,7 +51,7 @@ A server has either `command` (stdio) or `url` (streamable HTTP).
 |---|---|---|---|
 | `command` | string | | Program to start. |
 | `args` | string[] | `[]` | Its arguments. |
-| `env` | object | | Environment variables for it. |
+| `env` | object | | Environment variables for it. In a config file the server gets only a minimal default environment plus these, so list every variable it needs. |
 | `cwd` | string | | Its working directory. |
 | `url` | string | | Streamable HTTP endpoint. If it fails with a 4xx on connect, legacy SSE is tried once. |
 | `headers` | object | | HTTP headers, for example a static token. |
@@ -145,7 +155,7 @@ For each tool, first match wins: the tool's `kind`, then the server's `reads` an
 ## State, retention and redaction
 
 - The SQLite file is `state.db` in the state directory. The directory is created with mode 0700 and the file with mode 0600. Order: the `--state` flag, then `state` in the config, then `MCP_SAFEWRITE_HOME`, then `~/.mcp-safewrite`.
-- After `retention`, arguments and results are deleted. Rows with a caller key or a `unique` key keep the key and its digest, so the rule still holds. Rows with an automatic key or no key are deleted whole.
+- After `retention`, arguments and results are deleted. A row that still holds a caller key or a `unique` key keeps the key and its digest, so the rule still holds. Other rows are deleted whole. Rows still in flight are left alone. The proxy prunes when it starts and from time to time while it runs.
 - Before anything is written to disk, values are redacted: values under names that look secret (`password`, `secret`, `token`, `api_key`, `authorization`, `credential`, `private_key`, `cvv`, `card_number` and similar), bearer and basic credentials, common API key shapes, private key blocks, credentials in URLs and payment card numbers. `redact` adds names per tool.
 - Redaction misses secrets that look like ordinary words under ordinary names. Add those names to `redact`.
 - Results over 256 KB are stored cut. Images and audio are stored as type, size and digest.

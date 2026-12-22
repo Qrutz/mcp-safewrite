@@ -20,9 +20,11 @@ Name the business event, not the attempt. The key must come out the same if you 
 - Good: `invoice-order-O-1001`, `welcome-email-user-482`, `refund-charge-ch_19x`
 - Bad: `attempt-2`, a timestamp, a random UUID made fresh on each try
 
+Keys are up to 200 characters. Do not put secrets in a key.
+
 If you really mean to do the same thing again (a second reminder email a week later), use a new key that names the new event: `reminder-2-invoice-O-1001`.
 
-The user may also have declared `unique` arguments for a tool. Then the proxy builds the key from those arguments and you do not need to send one.
+The user may also have declared `unique` arguments for a tool. The tool description then says "runs once per ...". The proxy builds the key from those arguments and you do not need to send one. A key you send wins over `unique`, so do not send a fresh key to get around a refusal.
 
 Without either, identical write calls within 10 minutes are treated as one. That rule skips tools whose names start with read words such as `get`, `list` or `search`.
 
