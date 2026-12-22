@@ -1,6 +1,6 @@
 # Ship report: mcp-safewrite 0.1.0
 
-Written 2026-12-22. Nothing was published, pushed or posted. The repo is local only.
+Written 2026-12-22. Nothing was published to npm or posted. The code is in a private GitHub repo, pushed at the owner's request.
 
 ## What it is
 
@@ -134,8 +134,9 @@ write and the snapshot the proxy takes right after it.
 - `mcp-safewrite ui` creates the state directory if it is missing. The other
   read-only commands do not.
 - Open items from the review are listed at the end of `ADVERSARIAL.md`.
-- CI (`.github/workflows/ci.yml`) has never run: there is no remote. The same
-  steps were run by hand on Node 20 and 22 on macOS, not on Linux.
+- CI is green on the private repo: Node 20 and 22 on Linux, Node 22 on macOS
+  (typecheck, build, tests, pack-and-install smoke). The first run failed on
+  Linux on one timing-sensitive test, which was fixed.
 
 ## Name
 
