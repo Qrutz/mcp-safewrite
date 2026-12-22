@@ -24,9 +24,9 @@ grep -rn "OWNER" --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=dis
 
 The last command should print nothing except lines in this file that you choose to keep.
 
-## 2. Paste the demo output
+## 2. Refresh the demo output
 
-In `README.md`, replace the line `<!-- DEMO-OUTPUT -->` with the real output of:
+The README demo block is real output from `npm run demo`. If any answer text changed since, run it again and replace the block:
 
 ```sh
 npm run demo
