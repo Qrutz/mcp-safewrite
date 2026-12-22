@@ -1,0 +1,58 @@
+{
+  "name": "memory",
+  "title": "Memory knowledge graph (MCP reference server)",
+  "match": {
+    "serverInfoNames": ["memory-server"],
+    "packages": ["@modelcontextprotocol/server-memory"]
+  },
+  "testedAgainst": "Run against @modelcontextprotocol/server-memory@1.0.0 locally on 2026-12-22: live tools/list over stdio, every listed tool is classified. 2.2.4 has the same nine tools (published dist, read 2026-12-22).",
+  "toolListSource": "@modelcontextprotocol/server-memory 1.0.0 (installed, live tools/list 2026-12-22) and 2.2.4 (published dist, read 2026-12-22)",
+  "reads": ["read_graph", "search_nodes", "open_nodes"],
+  "writes": [
+    "create_entities",
+    "create_relations",
+    "add_observations",
+    "delete_entities",
+    "delete_observations",
+    "delete_relations"
+  ],
+  "tools": {
+    "create_entities": {
+      "undo": false,
+      "stays": [
+        "The entities this call created stay in the graph. Names it reported as skipped already existed and were not changed."
+      ]
+    },
+    "create_relations": {
+      "undo": { "tool": "delete_relations", "args": { "relations": "$result.relations" } },
+      "note": "Undo deletes only the relations this call created, not the ones that already existed."
+    },
+    "add_observations": {
+      "undo": false,
+      "stays": [
+        "The observations this call added stay on their entities."
+      ]
+    },
+    "delete_entities": {
+      "undo": false,
+      "stays": [
+        "The entities are gone, and so is every relation that started or ended at one of them."
+      ]
+    },
+    "delete_observations": {
+      "undo": false,
+      "stays": [
+        "The observations are gone from their entities."
+      ]
+    },
+    "delete_relations": {
+      "undo": {
+        "restore": {
+          "read": { "tool": "read_graph", "args": {} },
+          "write": { "tool": "create_relations", "args": { "relations": "$prior.relations" } }
+        }
+      },
+      "note": "Undo recreates the deleted relations. It is refused if anything in the graph changed since."
+    }
+  }
+}

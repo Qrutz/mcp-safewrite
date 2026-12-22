@@ -1,0 +1,101 @@
+{
+  "name": "filesystem",
+  "title": "Filesystem (MCP reference server)",
+  "match": {
+    "serverInfoNames": ["secure-filesystem-server"],
+    "packages": ["@modelcontextprotocol/server-filesystem"]
+  },
+  "testedAgainst": "Run against @modelcontextprotocol/server-filesystem@1.0.0 locally on 2026-12-22: live tools/list over stdio, every listed tool is classified. append_file, copy_file, delete_file and delete_directory exist only in 2.5.0 and were written from its published dist, not run.",
+  "toolListSource": "@modelcontextprotocol/server-filesystem 1.0.0 (installed, live tools/list 2026-12-22) and 2.5.0 (published dist, read 2026-12-22)",
+  "reads": [
+    "read_file",
+    "read_text_file",
+    "read_media_file",
+    "read_multiple_files",
+    "list_directory",
+    "list_directory_with_sizes",
+    "directory_tree",
+    "search_files",
+    "get_file_info",
+    "list_allowed_directories"
+  ],
+  "writes": [
+    "write_file",
+    "edit_file",
+    "append_file",
+    "create_directory",
+    "move_file",
+    "copy_file",
+    "delete_file",
+    "delete_directory"
+  ],
+  "tools": {
+    "write_file": {
+      "undo": {
+        "restore": {
+          "read": { "tool": "read_text_file", "args": { "path": "$args.path" } },
+          "write": { "tool": "write_file", "args": { "path": "$args.path", "content": "$prior.content" } }
+        }
+      },
+      "stays": [
+        "If $args.path did not exist before this write, undo cannot remove it and the file stays.",
+        "Undo writes back the old text. A file that held bytes that are not UTF-8 text is not restored byte for byte."
+      ],
+      "note": "Undo puts back the text the file had before this write."
+    },
+    "edit_file": {
+      "dryRun": { "arg": "dryRun", "value": true },
+      "undo": {
+        "restore": {
+          "read": { "tool": "read_text_file", "args": { "path": "$args.path" } },
+          "write": { "tool": "write_file", "args": { "path": "$args.path", "content": "$prior.content" } }
+        }
+      },
+      "stays": [
+        "Undo writes back the old text. A file that held bytes that are not UTF-8 text is not restored byte for byte."
+      ],
+      "note": "A dry run uses the server's own dryRun mode and returns the diff without writing."
+    },
+    "append_file": {
+      "dedupeWindow": 0,
+      "undo": {
+        "restore": {
+          "read": { "tool": "read_text_file", "args": { "path": "$args.path" } },
+          "write": { "tool": "write_file", "args": { "path": "$args.path", "content": "$prior.content" } }
+        }
+      },
+      "stays": [
+        "If $args.path did not exist before, the append created it, and undo cannot remove it.",
+        "Undo writes back the old text. A file that held bytes that are not UTF-8 text is not restored byte for byte."
+      ],
+      "note": "Two identical appends both run. Pass an idempotency_key if a retry must not append twice."
+    },
+    "create_directory": {
+      "undo": false,
+      "stays": [
+        "The directory $args.path stays, and so do any parent directories the call created."
+      ],
+      "lookup": { "tool": "get_file_info", "args": { "path": "$args.path" } }
+    },
+    "move_file": {
+      "undo": { "tool": "move_file", "args": { "source": "$args.destination", "destination": "$args.source" } },
+      "note": "Undo moves the file back. It fails if something now sits at the old path."
+    },
+    "copy_file": {
+      "undo": { "tool": "delete_file", "args": { "path": "$args.destination" } },
+      "note": "Undo deletes the copy. The server asks for confirmation before a delete unless it runs with --allow-unconfirmed-delete."
+    },
+    "delete_file": {
+      "undo": false,
+      "stays": [
+        "$args.path is deleted. The server has no trash, so there is nothing to restore from."
+      ]
+    },
+    "delete_directory": {
+      "undo": { "tool": "create_directory", "args": { "path": "$args.path" } },
+      "stays": [
+        "The directory comes back empty, as it was, but with default permissions."
+      ]
+    }
+  }
+}

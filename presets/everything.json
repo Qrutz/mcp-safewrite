@@ -1,0 +1,67 @@
+{
+  "name": "everything",
+  "title": "Everything (MCP reference test server)",
+  "match": {
+    "serverInfoNames": ["mcp-servers/everything"],
+    "packages": ["@modelcontextprotocol/server-everything"]
+  },
+  "testedAgainst": "Run against @modelcontextprotocol/server-everything@1.0.0 locally on 2026-12-22: live tools/list over stdio with a client that declares no roots, sampling or elicitation, every listed tool is classified. Tools that appear only for other clients or only in 2.5.0 were written from the published source.",
+  "toolListSource": "@modelcontextprotocol/server-everything 1.0.0 (installed, source and live tools/list 2026-12-22) and 2.5.0 (published dist, read 2026-12-22)",
+  "reads": [
+    "echo",
+    "get-annotated-message",
+    "get-env",
+    "get-header-params",
+    "get-resource-links",
+    "get-resource-reference",
+    "get-roots-list",
+    "get-structured-content",
+    "get-sum",
+    "get-tiny-image",
+    "trigger-long-running-operation",
+    "trigger-log-messages",
+    "trigger-list-changed",
+    "trigger-resource-update",
+    "trigger-elicitation-request",
+    "trigger-elicitation-request-async",
+    "trigger-multi-step-elicitation",
+    "trigger-url-elicitation",
+    "trigger-sampling-request",
+    "trigger-sampling-request-async",
+    "simulate-research-query"
+  ],
+  "writes": [
+    "gzip-file-as-resource",
+    "toggle-simulated-logging",
+    "toggle-subscriber-updates",
+    "trigger-event"
+  ],
+  "tools": {
+    "gzip-file-as-resource": {
+      "undo": false,
+      "stays": [
+        "The server fetched the source URL, and the compressed file stays available as a resource until the session ends."
+      ]
+    },
+    "toggle-simulated-logging": {
+      "dedupeWindow": 0,
+      "undo": false,
+      "stays": [
+        "Log messages already sent to the client stay sent. Call the tool again to flip the setting back."
+      ]
+    },
+    "toggle-subscriber-updates": {
+      "dedupeWindow": 0,
+      "undo": false,
+      "stays": [
+        "Updates already sent to the client stay sent. Call the tool again to flip the setting back."
+      ]
+    },
+    "trigger-event": {
+      "undo": false,
+      "stays": [
+        "Every open event stream and webhook subscribed to the event already received it."
+      ]
+    }
+  }
+}
