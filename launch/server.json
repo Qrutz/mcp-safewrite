@@ -1,0 +1,30 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.OWNER/mcp-safewrite",
+  "title": "mcp-safewrite",
+  "description": "MCP proxy that stops duplicate writes and adds dry run, a write log with undo, and approval.",
+  "repository": {
+    "url": "https://github.com/OWNER/mcp-safewrite",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "mcp-safewrite",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "MCP_SAFEWRITE_HOME",
+          "description": "Directory for the SQLite write log. Default ~/.mcp-safewrite.",
+          "isRequired": false,
+          "isSecret": false
+        }
+      ]
+    }
+  ]
+}
