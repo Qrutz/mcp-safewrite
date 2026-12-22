@@ -44,6 +44,7 @@ const config = {
 const configFile = join(dir, "safewrite.json");
 writeFileSync(configFile, JSON.stringify(config, null, 2));
 
+const fit = (s, n) => (s.length > n ? `${s.slice(0, Math.max(0, n - 3))}...` : s);
 const trim = (s) => (s.length > WIDTH - 4 ? `${s.slice(0, WIDTH - 7)}...` : s);
 function show(text, maxLines = 3) {
   const lines = text.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim() !== "");
@@ -68,7 +69,7 @@ async function cleanup() {
 }
 
 async function call(label, tool, args, maxLines) {
-  console.log(`${bold(">")} ${dim(label)} ${tool}(${trim(argText(args)).slice(0, WIDTH - tool.length - label.length - 8)})`);
+  console.log(`${bold(">")} ${dim(label)} ${tool}(${fit(argText(args), WIDTH - tool.length - label.length - 6)})`);
   const r = await client.callTool({ name: tool, arguments: args }, { timeout: 30_000 });
   show(textOf(r), maxLines);
   return r;
@@ -98,7 +99,8 @@ try {
   await call("3. dry run of another order", "create_invoice", { ...order, order_id: "O-1002", dry_run: true }, 4);
 
   const mail = { to: "customer@example.test", subject: "Invoice O-1001", body: "Your invoice is attached." };
-  console.log(`${bold(">")} ${dim("4. send an email (needs approval)")} send_email(${trim(argText(mail)).slice(0, 60)})`);
+  const label4 = "4. send an email (needs approval)";
+  console.log(`${bold(">")} ${dim(label4)} send_email(${fit(argText(mail), WIDTH - label4.length - 16)})`);
   const pending = client.callTool({ name: "send_email", arguments: mail }, { timeout: 30_000 });
   let id;
   for (let i = 0; i < 100 && !id; i++) {
@@ -114,12 +116,13 @@ try {
   if (!id) throw new Error("No pending approval appeared.");
   console.log(dim(`  [a person, in another terminal] mcp-safewrite approve ${id}`));
   const approved = await admin(["approve", id, "--force"]);
-  show(approved.out, 1);
+  if (approved.code !== 0) throw new Error(`approve failed: ${approved.out}`);
+  show(approved.out.split("\n").filter((l) => /^Approved/.test(l)).join("\n") || approved.out, 1);
   const sent = await pending;
   show(textOf(sent), 2);
 
   await call("5. undo the invoice", "undo_write", { id: writeId(first) }, 2);
-  await call("6. undo the email", "undo_write", { id: writeId(sent) ?? id }, 5);
+  await call("6. undo the email", "undo_write", { id: writeId(sent) ?? id }, 6);
   await call("7. what happened", "recent_writes", {}, 8);
 } catch (e) {
   failed = true;
