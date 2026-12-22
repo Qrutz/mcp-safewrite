@@ -54,3 +54,17 @@ describe("classifyCallError", () => {
     expect(e2.message).toMatch(/^pay asked the user for input/);
   });
 });
+
+describe("stdio environment", () => {
+  it("config mode: PATH and HOME are always there, plus the server's own env", async () => {
+    const { buildStdioEnv } = await import("../../../src/upstream/connection.js");
+    const env = buildStdioEnv({ API_KEY: "k" }, false, { PATH: "/bin", HOME: "/home/x", SECRET: "s" });
+    expect(env).toEqual({ PATH: "/bin", HOME: "/home/x", API_KEY: "k" });
+    expect(buildStdioEnv(undefined, false)["PATH"]).toBe(process.env["PATH"]);
+  });
+
+  it("zero-config mode: the whole environment, then the server's own env", async () => {
+    const { buildStdioEnv } = await import("../../../src/upstream/connection.js");
+    expect(buildStdioEnv({ A: "2" }, true, { PATH: "/bin", SECRET: "s", A: "1" })).toEqual({ PATH: "/bin", SECRET: "s", A: "2" });
+  });
+});

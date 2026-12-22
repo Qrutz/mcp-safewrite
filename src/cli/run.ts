@@ -194,7 +194,7 @@ export function formatCheck(registry: PolicyRegistry, upstream: UpstreamManager)
     const info = c.serverInfo ? `${c.serverInfo.name}${c.serverInfo.version ? " " + c.serverInfo.version : ""}` : "no name given";
     lines.push(`  Connected. The server calls itself ${info}. Protocol: ${c.era === "modern" ? "2026-07-28" : "2025-11-25 (initialize handshake)"}.`);
     const pm = registry.presetFor(name);
-    if (pm) lines.push(`  Preset: ${pm.preset.name} (${pm.detail}). Tested against: ${pm.preset.testedAgainst}.`);
+    if (pm) lines.push(`  Preset: ${pm.preset.name} (${pm.detail}). Tested against: ${pm.preset.testedAgainst.replace(/\.\s*$/, "")}.`);
     else lines.push(sc.preset === false ? "  Preset: off." : "  Preset: none matched.");
     if (sc.inject === false) lines.push("  Injection is off: write tools get no idempotency_key or dry_run argument.");
     const tools = registry.exposedTools().filter((e) => e.server === name);

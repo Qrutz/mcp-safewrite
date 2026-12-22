@@ -180,3 +180,44 @@ for (const mode of ["legacy", "auto"] as const) {
     });
   });
 }
+
+describe("answers for tools with an output schema", () => {
+  it("a proxy answer without structured content is marked isError, everything else is unchanged", async () => {
+    const { fitOutputSchema } = await import("../../../src/proxy/server.js");
+    const schema = { type: "object" };
+    const text = { content: [{ type: "text", text: "Dry run." }] };
+    expect(fitOutputSchema(text, schema)).toEqual({ ...text, isError: true });
+    expect(fitOutputSchema(text, undefined)).toBe(text);
+    const structured = { ...text, structuredContent: { a: 1 } };
+    expect(fitOutputSchema(structured, schema)).toBe(structured);
+    const err = { ...text, isError: true };
+    expect(fitOutputSchema(err, schema)).toBe(err);
+  });
+});
+
+describe("startup", () => {
+  it("every tools/call, own tools included, and tools/list wait for the first connect attempt of every server", async () => {
+    const { registry, core } = setup();
+    let release!: () => void;
+    const ready = new Promise<void>((r) => (release = r));
+    const proxy = new ProxyServer({ core, registry, upstream: passThrough, ready, log: () => {} });
+    const order: string[] = [];
+    const own = proxy.callTool("preview_write", {}, {}).then(() => order.push("own"));
+    const up = proxy.callTool("create_thing", {}, {}).then(() => order.push("upstream"));
+    const list = proxy.listTools().then(() => order.push("list"));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(order).toEqual([]);
+    order.push("ready");
+    release();
+    await Promise.all([own, up, list]);
+    expect(order[0]).toBe("ready");
+    expect(order).toHaveLength(4);
+  });
+
+  it("the wait is bounded by a startup timeout", async () => {
+    const { registry, core } = setup();
+    const proxy = new ProxyServer({ core, registry, upstream: passThrough, ready: new Promise(() => {}), readyWaitMs: 50, log: () => {} });
+    const res = await proxy.callTool("recent_writes", {}, {});
+    expect(res.content[0]).toEqual({ type: "text", text: "own recent_writes" });
+  });
+});

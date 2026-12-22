@@ -13,7 +13,7 @@ import {
   type jsonSchemaValidator,
   type Transport,
 } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import { UpstreamError, type ServerConfig, type ToolResult, type UpstreamCallOptions } from "../types.js";
 import type { ToolDef } from "../proxy/inject.js";
 import { packageVersion } from "../proxy/version.js";
@@ -183,11 +183,8 @@ export class UpstreamConnection {
     return client;
   }
 
-  private stdioEnv(): Record<string, string> | undefined {
-    if (!this.opts.inheritEnv) return this.config.env;
-    const env: Record<string, string> = {};
-    for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
-    return { ...env, ...this.config.env };
+  private stdioEnv(): Record<string, string> {
+    return buildStdioEnv(this.config.env, this.opts.inheritEnv === true);
   }
 
   private async connectStdio(): Promise<Client> {
@@ -196,8 +193,7 @@ export class UpstreamConnection {
       args: this.config.args ?? [],
       stderr: "pipe",
     };
-    const env = this.stdioEnv();
-    if (env) params.env = env;
+    params.env = this.stdioEnv();
     if (this.config.cwd) params.cwd = isAbsolute(this.config.cwd) ? this.config.cwd : resolve(this.opts.baseDir ?? process.cwd(), this.config.cwd);
     const transport = new StdioClientTransport(params);
     this.pipeStderr(transport);
@@ -396,6 +392,27 @@ export class UpstreamConnection {
     this.closing = true;
     if (c) await c.close().catch(() => {});
   }
+}
+
+/**
+ * The environment of a stdio server. Config mode: the SDK's safe default
+ * (HOME, LOGNAME, PATH, SHELL, TERM, USER on Unix), with PATH and HOME always
+ * carried over so `npx` works, then the server's own `env`. Zero-config mode
+ * (inherit): the proxy's whole environment, then `env`. This matches how
+ * clients launch servers.
+ */
+export function buildStdioEnv(own: Record<string, string> | undefined, inherit: boolean, from: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const base: Record<string, string> = {};
+  if (inherit) {
+    for (const [k, v] of Object.entries(from)) if (v !== undefined) base[k] = v;
+  } else {
+    Object.assign(base, from === process.env ? getDefaultEnvironment() : {});
+    for (const k of process.platform === "win32" ? ["PATH", "Path", "USERPROFILE", "SYSTEMROOT", "APPDATA"] : ["PATH", "HOME"]) {
+      const v = from[k];
+      if (v !== undefined) base[k] = v;
+    }
+  }
+  return { ...base, ...own };
 }
 
 const NEVER_SENT_CODES = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH"]);

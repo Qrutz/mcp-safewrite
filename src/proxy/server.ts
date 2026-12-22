@@ -24,6 +24,18 @@ export const AGENT_INSTRUCTIONS = [
 
 type Obj = Record<string, unknown>;
 
+/**
+ * A tool with an outputSchema must answer with structuredContent unless the
+ * answer is an error; clients on 2026-07-28 reject anything else. The proxy's
+ * own answers (a dry run, a write that waits for approval) have no structured
+ * content, and nothing upstream ran to produce it. Such an answer is marked
+ * isError: the tool's output was not produced. The text says why.
+ */
+export function fitOutputSchema(result: ToolResult, outputSchema: Obj | undefined): ToolResult {
+  if (!outputSchema || result.isError || result.structuredContent !== undefined) return result;
+  return { ...result, isError: true };
+}
+
 /** What the proxy server needs from the upstream side for resources and prompts. */
 export interface PassThrough {
   listResources(): Promise<Obj[]>;
@@ -93,6 +105,9 @@ export class ProxyServer {
 
   /** One tools/call from the agent. */
   async callTool(name: string, args: Obj, opts: { signal?: AbortSignal; onProgress?: (p: { progress: number; total?: number; message?: string }) => void }): Promise<ToolResult> {
+    // Every call, the proxy's own tools included, waits for the first connect attempt of
+    // every server to settle. Before that, policies and exposed names are not known yet.
+    await this.waitReady();
     if ((OWN_TOOL_NAMES as readonly string[]).includes(name)) {
       const own = this.deps.core.ownTools().find((t) => t.name === name);
       if (own) {
@@ -101,11 +116,7 @@ export class ProxyServer {
         return own.handler(args, ctx);
       }
     }
-    let target = this.deps.registry.resolveExposedName(name);
-    if (!target) {
-      await this.waitReady();
-      target = this.deps.registry.resolveExposedName(name);
-    }
+    const target = this.deps.registry.resolveExposedName(name);
     if (!target) throw new ProtocolError(-32602, this.unknownToolMessage(name));
     const req: Parameters<Core["call"]>[0] = { server: target.server, tool: target.tool, args };
     if (opts.signal) req.clientSignal = opts.signal;
@@ -168,7 +179,7 @@ export class ProxyServer {
             .catch(() => {});
         };
       }
-      const result = await this.callTool(params.name, params.arguments ?? {}, opts);
+      const result = fitOutputSchema(await this.callTool(params.name, params.arguments ?? {}, opts), this.outputSchemaOf(params.name));
       return server.projectCallToolResult(result as never, this.outputSchemaOf(params.name)) as never;
     });
     server.setRequestHandler("resources/list", async () => {
