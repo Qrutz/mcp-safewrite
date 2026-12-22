@@ -1,0 +1,106 @@
+# mcp-safewrite: notes for agents
+
+You are reading this because you are connected to MCP servers through mcp-safewrite, or because a user asked you to set it up. The proxy sits between you and the user's MCP servers. Reads pass through unchanged. Writes are logged, can be repeated without running twice, can be previewed, and some can be undone.
+
+## The two extra arguments
+
+Write tools have two optional arguments that the upstream server never sees.
+
+- `idempotency_key` (string): calls with the same key on the same tool run once.
+- `dry_run` (boolean): `true` sends nothing and tells you what would happen.
+
+Tools with a complex schema may not have them. Use `preview_write` for those.
+
+## When to send an idempotency_key
+
+Send one on every write that must not happen twice: payments, invoices, emails, messages, orders, tickets, records in someone else's system.
+
+Name the business event, not the attempt. The key must come out the same if you retry the same intent after an error, a timeout or a restart.
+
+- Good: `invoice-order-O-1001`, `welcome-email-user-482`, `refund-charge-ch_19x`
+- Bad: `attempt-2`, a timestamp, a random UUID made fresh on each try
+
+If you really mean to do the same thing again (a second reminder email a week later), use a new key that names the new event: `reminder-2-invoice-O-1001`.
+
+The user may also have declared `unique` arguments for a tool. Then the proxy builds the key from those arguments and you do not need to send one.
+
+Without either, identical write calls within 10 minutes are treated as one. That rule skips tools whose names start with read words such as `get`, `list` or `search`.
+
+## A replayed answer
+
+If a result carries a note saying it was replayed, the call did not run again. You got the stored result of the first call, with the time it was made. Treat the work as done. Do not retry with a new key unless the user wants a second one.
+
+A refusal that says the same key was used with different arguments means an earlier call already ran for that event. Report it to the user. Do not change the key to force it through.
+
+## Sent, no answer
+
+If a write timed out or the connection dropped after it was sent, the row is `unknown`. The proxy will not send it again, because it may have happened.
+
+1. If the tool has a `lookup` configured, the proxy checks for you on the retry and tells you what it found.
+2. Otherwise, check with a read tool of the same server (find the invoice, list sent mail).
+3. Then settle it: `resolve_write({ "id": "w_...", "outcome": "happened" })` or `"did_not_happen"`. After `did_not_happen` you may send the call again.
+
+If you cannot tell, ask the user. Do not guess `did_not_happen`.
+
+A call that failed with an error frees its key, so a retry runs. The upstream may still have done part of the work. Check before retrying a failed payment or bulk change.
+
+## Preview
+
+Pass `dry_run: true`, or call `preview_write({ "tool": "...", "arguments": { ... } })`. The answer shows the exact call that would go out, the key, whether it would be a replay or a refusal, whether it needs approval and whether it could be undone. Nothing is logged unless the upstream's own dry-run mode was used, and the answer says so when it was.
+
+Preview before writes the user has not confirmed, before bulk changes, and when the user asks "what would happen if".
+
+## "What did you just do"
+
+Call `recent_writes`. Each write has an id (`w_` plus 8 characters), the tool, the arguments, the status and whether undo is available. Every write result also ends with a note carrying its id.
+
+## "Take that back"
+
+Call `undo_write({ "id": "w_..." })`. Use `dry_run: true` first if the user wants to see the inverse call.
+
+Undo refuses when:
+
+- no inverse is declared for that tool,
+- the value was changed by something else since the write,
+- the write is not `ok` (failed, pending, unknown or a dry run),
+- it was already undone,
+- the inverse needs a value that was redacted before storage.
+
+When undo is refused, tell the user plainly that it cannot be undone through the proxy, quote what the refusal says stays, and suggest the manual step if there is one. Do not call other tools to fake an undo without asking.
+
+An undo cannot be undone. To get the effect back, make the original call again.
+
+## Approval
+
+Some tools wait for a person. Your call then blocks for up to about 45 seconds.
+
+- Approved in time: you get the normal result.
+- Rejected: you get the reason. Nothing was sent. Do not retry the same call.
+- Still waiting: you get an id. Tell the user it is waiting for approval with `mcp-safewrite approve <id>` or the page from `mcp-safewrite ui`, then call `approval_status({ "id": "w_..." })` to wait again.
+- Expired after 10 minutes: nothing was sent.
+
+Do not run `mcp-safewrite approve` yourself. It refuses without a terminal, and `--force` exists for people, not agents.
+
+## Setting it up for a user
+
+Put `npx -y mcp-safewrite --` in front of the command that starts their server. Claude Code:
+
+```sh
+claude mcp add --transport stdio --scope project NAME -- npx -y mcp-safewrite -- <their server command>
+```
+
+In a JSON client config (`.mcp.json`, `claude_desktop_config.json`, `.cursor/mcp.json`):
+
+```json
+{ "mcpServers": { "NAME": { "command": "npx", "args": ["-y", "mcp-safewrite", "--", "npx", "-y", "@modelcontextprotocol/server-memory"] } } }
+```
+
+Codex, `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.NAME]
+command = "npx"
+args = ["-y", "mcp-safewrite", "--", "<their server command>", "<its args>"]
+```
+
+For keys per business field, undo, approval or several servers, write a config file and use `--config <path>`. See `docs/configuration.md` and `examples/`. Never write secrets into the config. Use `${VAR}` and have the user set the variable.
