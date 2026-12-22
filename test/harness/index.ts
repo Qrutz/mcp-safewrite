@@ -418,7 +418,7 @@ export class Sandbox {
     await Promise.all(this.proxies.map((p) => p.close().catch(() => {})));
     for (const c of this.children) c.kill("SIGKILL");
     this.killStubs();
-    if (!process.env.MSW_E2E_KEEP) rmSync(this.dir, { recursive: true, force: true });
+    if (!process.env.MSW_E2E_KEEP) rmSync(this.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 
   killStubs(): void {

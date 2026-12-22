@@ -196,7 +196,7 @@ describe("undo with an inverse tool", () => {
     const id = String(meta(await w.call("create_invoice", { order_id: "O-1" }))["id"]);
     const undoId = String(meta(await w.core.undo({ id }))["id"]);
     w.core.store.reject(undoId, "tester", "keep it");
-    expect(text(await w.own("approval_status", { id: undoId }))).toContain("was rejected by tester: keep it.");
+    expect(text(await w.own("approval_status", { id: undoId }))).toContain("was rejected by tester. Reason given: keep it.");
     expect(w.core.store.get(id)).toMatchObject({ undoneBy: null, holdsKey: true });
     const again = await w.core.undo({ id });
     expect(meta(again)["id"]).not.toBe(undoId);
@@ -220,6 +220,7 @@ describe("undo refused with what stays", () => {
     expect(t).toContain('- Its arguments: {"to":"ann@example.com","subject":"Hi"}');
     expect(t).toContain('- Its result: {"message_id":"m_77"}');
     expect(t).toContain("- The email was delivered to ann@example.com.");
+    expect(t.trimEnd().endsWith("This list is what the log knows. Later calls may have changed these things: see recent_writes.")).toBe(true);
     expect(t).toContain("- Message id m_77 is in the sent folder.");
   });
   it("refuses when nothing is declared", async () => {

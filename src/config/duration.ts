@@ -12,6 +12,12 @@ export function parseDuration(value: number | string, what: string): number {
   return Math.round(n * factor);
 }
 
+/** A key window: a duration, or "forever", which is null. */
+export function parseKeyWindow(value: number | string, what: string): number | null {
+  if (typeof value === "string" && value.trim().toLowerCase() === "forever") return null;
+  return parseDuration(value, what);
+}
+
 /** Like parseDuration, and also takes "forever", which is null. */
 export function parseRetention(value: string | undefined, fallbackMs: number): number | null {
   if (value === undefined) return fallbackMs;

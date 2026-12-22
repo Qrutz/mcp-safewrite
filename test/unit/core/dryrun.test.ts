@@ -12,7 +12,7 @@ describe("dry run", () => {
     expect(t).toContain("Dry run. Nothing was sent and nothing was logged.");
     expect(t).toContain('tool create_invoice on server stub with arguments {"order_id":"O-1","amount":5}');
     expect(t).toContain('create_invoice runs once per order_id "O-1"');
-    expect(t).toContain("A real call would be sent.");
+    expect(t).toContain("If you make this call for real, it will be sent to stub.");
     expect(t).toContain("Undo would be available through the tool void_invoice.");
     expect(meta(r)).toMatchObject({
       dryRun: true,
@@ -37,7 +37,7 @@ describe("dry run", () => {
     const first = await w.call("pay", { amount: 1, idempotency_key: "k" });
     const dry = await w.call("pay", { amount: 1, idempotency_key: "k", dry_run: true });
     expect(meta(dry)).toMatchObject({ dryRun: true, realCallWould: "replay", ofWrite: meta(first)["id"] });
-    expect(text(dry)).toContain(`answered with the result of write ${String(meta(first)["id"])}`);
+    expect(text(dry)).toContain(`answered with the stored result of write ${String(meta(first)["id"])}`);
     expect(meta(dry)["replayed"]).toBeUndefined();
     expect(w.upstream.count("pay")).toBe(1);
     expect(w.core.store.get(String(meta(first)["id"]))?.replays).toBe(0);
@@ -47,7 +47,7 @@ describe("dry run", () => {
     await w.call("pay", { amount: 1, idempotency_key: "k" });
     const refused = await w.call("pay", { amount: 2, idempotency_key: "k", dry_run: true });
     expect(meta(refused)["realCallWould"]).toBe("refuse");
-    expect(text(refused)).toContain("A real call would be refused");
+    expect(text(refused)).toContain("If you make this call for real, it will be refused");
     const approval = await w.call("wire", { amount: 2, dry_run: true });
     expect(meta(approval)).toMatchObject({ realCallWould: "wait_for_approval", needsApproval: true });
     w.upstream.next("post", { fail: "no_answer" });

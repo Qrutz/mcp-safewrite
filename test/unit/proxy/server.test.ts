@@ -181,19 +181,24 @@ for (const mode of ["legacy", "auto"] as const) {
   });
 }
 
-describe("answers for tools with an output schema", () => {
-  it("a proxy answer without structured content is marked isError, everything else is unchanged", async () => {
-    const { fitOutputSchema } = await import("../../../src/proxy/server.js");
-    const schema = { type: "object" };
-    const text = { content: [{ type: "text", text: "Dry run." }] };
-    expect(fitOutputSchema(text, schema)).toEqual({ ...text, isError: true });
-    expect(fitOutputSchema(text, undefined)).toBe(text);
-    const structured = { ...text, structuredContent: { a: 1 } };
-    expect(fitOutputSchema(structured, schema)).toBe(structured);
-    const err = { ...text, isError: true };
-    expect(fitOutputSchema(err, schema)).toBe(err);
+for (const mode of ["legacy", "auto"] as const) {
+  describe(`answers of a write tool whose upstream declares an output schema, ${mode === "legacy" ? "2025-11-25" : "2026-07-28"} client`, () => {
+    it("lists the write tool without the schema, and a proxy answer without structured content is not an error", async () => {
+      const registry = new PolicyRegistry({ servers: { alpha: { command: "a" } } }, { presets: [], log: () => {} });
+      const schema = { type: "object", properties: { id: { type: "string" } }, required: ["id"] };
+      registry.setTools("alpha", [tool("create_thing", { outputSchema: schema }), tool("get_thing", { outputSchema: schema, annotations: { readOnlyHint: true } })]);
+      const core = new FakeCore();
+      const client = await connect(new ProxyServer({ core, registry, upstream: passThrough, log: () => {} }), mode);
+      const { tools } = await client.listTools();
+      expect(tools.find((t) => t.name === "create_thing")?.outputSchema).toBeUndefined();
+      expect(tools.find((t) => t.name === "get_thing")?.outputSchema).toEqual(schema);
+      // FakeCore answers with one text block, as the proxy does for a dry run or a pending approval.
+      const res = await client.callTool({ name: "create_thing", arguments: { dry_run: true } });
+      expect(res.isError).toBeFalsy();
+      expect(res.content).toEqual([{ type: "text", text: "called alpha/create_thing" }]);
+    });
   });
-});
+}
 
 describe("startup", () => {
   it("every tools/call, own tools included, and tools/list wait for the first connect attempt of every server", async () => {

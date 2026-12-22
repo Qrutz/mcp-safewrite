@@ -28,7 +28,18 @@ describe("approval", () => {
     w.core.store.reject(id, "tester", "wrong account");
     const r = await p;
     expect(r.isError).toBe(true);
-    expect(text(r)).toContain(`Write ${id} (wire on stub) was rejected by tester: wrong account. Nothing was sent.`);
+    expect(text(r)).toContain(`Write ${id} (wire on stub) was rejected by tester. Reason given: wrong account. Nothing was sent.`);
+    // Rejections from the two shipped places read as a place, not as a name.
+    const p2 = w.call("wire", { amount: 6, idempotency_key: "k2" });
+    await until(() => w.core.store.list({ status: "pending" }).length === 1);
+    const id2 = w.core.store.list({ status: "pending" })[0]!.id;
+    w.core.store.reject(id2, "terminal", "keep it");
+    expect(text(await p2)).toContain(`Write ${id2} (wire on stub) was rejected from the terminal. Reason given: keep it. Nothing was sent.`);
+    const p3 = w.call("wire", { amount: 7, idempotency_key: "k3" });
+    await until(() => w.core.store.list({ status: "pending" }).length === 1);
+    const id3 = w.core.store.list({ status: "pending" })[0]!.id;
+    w.core.store.reject(id3, "web page");
+    expect(text(await p3)).toContain(`Write ${id3} (wire on stub) was rejected from the web page. Nothing was sent.`);
     expect(w.upstream.count("wire")).toBe(0);
     expect(w.core.store.get(id)).toMatchObject({ status: "rejected", holdsKey: false });
     const again = await w.call("wire", { amount: 5, idempotency_key: "k" });
@@ -104,7 +115,7 @@ describe("approval", () => {
     const w2 = makeWorld([wire()], { dir: w.dir, clock: w.clock });
     w2.core.store.approve(id, "tester");
     expect(w2.core.store.reject(id, "tester", "changed my mind")).toMatchObject({ status: "rejected" });
-    expect(text(await w2.own("approval_status", { id }))).toContain("was rejected by tester: changed my mind.");
+    expect(text(await w2.own("approval_status", { id }))).toContain("was rejected by tester. Reason given: changed my mind.");
     expect(w2.upstream.count("wire")).toBe(0);
   });
   it("a failed send after approval is reported and frees the key", async () => {

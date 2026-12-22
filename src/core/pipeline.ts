@@ -247,6 +247,7 @@ export class Engine {
           instance: this.instance,
         },
         policy.dedupeWindowMs,
+        policy.keyWindowMs,
       );
 
       if ("inserted" in claim) {
@@ -597,7 +598,8 @@ export class Engine {
         ? `Write ${row.id} is logged. ${undo.available ? `It can be undone: call undo_write with id "${row.id}".` : `It cannot be undone: ${sentence(undo.why)}`}`
         : null;
       const base = o.live ?? row.result ?? { content: [] };
-      return withNote(base, note, { ...this.meta(row), undoAvailable: undo.available }, "end");
+      // With notes off, a fresh write goes back as the upstream made it.
+      return withNote(base, note, { ...this.meta(row), undoAvailable: undo.available }, "end", { write_id: row.id, replayed: false, undo_available: undo.available });
     }
     if (row.status === "failed") {
       const keyLine = row.key ? " Its key is free, so the same call will be sent again, not replayed." : "";
@@ -622,18 +624,19 @@ export class Engine {
   replay(row: WriteRow, policy: ToolPolicy | undefined): ToolResult {
     this.store.bumpReplays(row.id);
     const now = this.now();
-    const why =
-      row.keySource === "unique"
-        ? `${row.tool} runs once per ${row.keyLabel}.`
-        : row.keySource === "caller"
-          ? `The ${row.keyLabel} was already used with these arguments.`
-          : `An identical call was made inside the ${span(policy?.dedupeWindowMs ?? DEFAULTS.dedupeWindowMs)} window for identical calls.`;
-    // A declared rule is not bypassed with a new key. Undoing the first write frees it.
-    const again =
-      row.keySource === "unique"
-        ? `A new ${KEY_ARG} does not change that. To run it again for the same ${row.keyLabel}, undo write ${row.id} first with undo_write.`
-        : `To send it again on purpose, pass a new ${KEY_ARG}.`;
-    const parts = [`This is a replay of write ${row.id}, first made ${when(row.createdAt, now)}. Nothing was sent this time. ${why} ${again}`];
+    const age = ago(Math.max(0, now - row.createdAt));
+    let head: string;
+    if (row.keySource === "unique") {
+      // A declared rule is not bypassed with a new key. Undoing the first write frees it.
+      head = `Nothing was sent: this is the stored result of write ${row.id}, made ${age}. ${row.tool} runs once per ${row.keyLabel}. A new ${KEY_ARG} does not change that. To run it again for the same ${row.keyLabel}, undo write ${row.id} first with undo_write.`;
+    } else if (row.keySource === "caller") {
+      const windowMs = policy ? policy.keyWindowMs : DEFAULTS.keyWindowMs;
+      const held = windowMs === null ? "A key is remembered with no time limit here." : `A key is remembered for ${span(windowMs)}.`;
+      head = `Nothing was sent: the ${row.keyLabel} was first used ${age} with these arguments, and this is the stored result of that call (write ${row.id}). ${held} To send the call again, pass a new ${KEY_ARG}.`;
+    } else {
+      head = `Nothing was sent: this is the stored result of an identical call made ${age} (write ${row.id}). An identical call inside ${span(policy?.dedupeWindowMs ?? DEFAULTS.dedupeWindowMs)} is answered from the log. To send it again on purpose, pass a new ${KEY_ARG}.`;
+    }
+    const parts = [head];
     if (row.recovered) parts.push("The answer of the first call was lost. The result below is the answer of the lookup tool, which found that the write happened.");
     if (row.stripped) parts.push("Its arguments and result were removed after the retention time. Only the fact that it ran is kept.");
     else if (!row.result) parts.push(sentence(row.detail) || "No result was stored.");
@@ -642,7 +645,9 @@ export class Engine {
     const meta = { ...this.meta(row), replayed: true, replayOf: row.id, firstMadeAt: iso(row.createdAt), sent: false, partial: row.resultPartial, recovered: row.recovered };
     // The upstream's blocks come first and the note last, as on a fresh write, so an agent
     // that reads the first block as data keeps working.
-    return withNote(row.result ?? { content: [] }, parts.join(" "), meta, "end");
+    // A replay is never optional to say: the facts go into the structured content whatever `notes` is.
+    const undo = row.kind === "call" && row.status === "ok" ? undoAvailability(this, row) : { available: false };
+    return withNote(row.result ?? { content: [] }, parts.join(" "), meta, "end", { write_id: row.id, replayed: true, undo_available: undo.available });
   }
 
   private mismatch(holder: WriteRow, policy: ToolPolicy): ToolResult {
@@ -786,12 +791,14 @@ export class Engine {
           `${what} was approved${by} and sent ${when(row.sentAt ?? row.createdAt, now)}. This is its result as stored in the log.${missing ? ` ${missing}` : ""}`,
           meta,
           "end",
+          { write_id: row.id, replayed: false, undo_available: undoAvailability(this, row).available },
         );
       }
       case "rejected": {
-        const by = row.approval.decidedBy ?? "a person";
-        const reason = row.approval.reason ? `: ${sentence(row.approval.reason)}` : ".";
-        return say(`${what} was rejected by ${by}${reason} Nothing was sent. Do not send it again unless the person asks for it.`, { ...meta, sent: false }, true);
+        const by = row.approval.decidedBy;
+        const from = by === "terminal" || by === "web page" ? `from the ${by}` : `by ${by ?? "a person"}`;
+        const reason = row.approval.reason ? ` Reason given: ${sentence(row.approval.reason)}` : "";
+        return say(`${what} was rejected ${from}.${reason} Nothing was sent. Do not send it again unless the person asks for it.`, { ...meta, sent: false }, true);
       }
       case "expired":
         return say(`${what} expired. ${sentence(row.detail)} Its key is free. Send the call again to ask for approval again.`, { ...meta, sent: false }, true);

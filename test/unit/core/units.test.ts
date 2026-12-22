@@ -1,4 +1,5 @@
 import { readFileSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { deriveKey, digest, getPath, stableJson } from "../../../src/core/keys.js";
@@ -9,6 +10,28 @@ import { policy, tempDir } from "./helpers.js";
 import { spawn } from "node:child_process";
 import { openDb, retryBusy } from "../../../src/core/db.js";
 import { SqliteStore } from "../../../src/core/store.js";
+
+/**
+ * For child process scripts: `openAny(file)` opens SQLite with node:sqlite when this Node
+ * has it (22.13 and later) and with better-sqlite3 otherwise (Node 20).
+ */
+const BETTER_SQLITE = (() => {
+  try {
+    return createRequire(import.meta.url).resolve("better-sqlite3");
+  } catch {
+    return "better-sqlite3";
+  }
+})();
+const OPEN_ANY_DRIVER = `
+      const openAny = (file) => {
+        try {
+          const { DatabaseSync } = require("node:sqlite");
+          return new DatabaseSync(file);
+        } catch {
+          const Better = require(${JSON.stringify(BETTER_SQLITE)});
+          return new Better(file);
+        }
+      };`;
 
 describe("stable JSON and digest", () => {
   it("ignores key order and tells values apart", () => {
@@ -209,8 +232,8 @@ describe("the state file", () => {
     const file = join(dir, "state.db");
     // The child creates the file, takes an exclusive lock, and lets go after 700 ms.
     const script = `
-      const { DatabaseSync } = require("node:sqlite");
-      const db = new DatabaseSync(${JSON.stringify(file)});
+      ${OPEN_ANY_DRIVER}
+      const db = openAny(${JSON.stringify(file)});
       db.exec("BEGIN EXCLUSIVE; CREATE TABLE IF NOT EXISTS other (a);");
       console.log("locked");
       setTimeout(() => { db.exec("COMMIT"); db.close(); }, 700);
@@ -221,7 +244,7 @@ describe("the state file", () => {
       child.stdout.on("data", (d: Buffer) => d.toString().includes("locked") && resolve(true));
       child.on("exit", () => resolve(false));
     });
-    if (!locked) return; // this Node has no node:sqlite to make the lock with
+    expect(locked, "the child process could not open SQLite with either driver").toBe(true);
     const stores = [new SqliteStore(dir), new SqliteStore(dir)];
     expect(stores[0]!.secret).toBe(stores[1]!.secret);
     expect(stores[0]!.getMeta("schema_version")).toBe("1");
@@ -233,8 +256,8 @@ describe("the state file", () => {
     const file = join(dir, "state.db");
     // Each child does what a proxy does first: open, switch to WAL, create a table, write.
     const script = `
-      const { DatabaseSync } = require("node:sqlite");
-      const db = new DatabaseSync(${JSON.stringify(file)});
+      ${OPEN_ANY_DRIVER}
+      const db = openAny(${JSON.stringify(file)});
       const end = Date.now() + 1500;
       (function go() {
         try {
@@ -244,12 +267,15 @@ describe("the state file", () => {
       })();
     `;
     const children = [0, 1, 2].map(() => spawn(process.execPath, ["--no-warnings", "-e", script], { stdio: "ignore" }));
+    const codes = Promise.all(children.map((c) => new Promise<number | null>((resolve) => c.on("exit", resolve))));
     await new Promise((r) => setTimeout(r, 150));
+    // The children are still at it: a child that could not load a driver would be gone by now.
+    expect(children.every((c) => c.exitCode === null)).toBe(true);
     const opened: SqliteStore[] = [];
     for (let i = 0; i < 20; i++) opened.push(new SqliteStore(dir));
     expect(new Set(opened.map((s) => s.secret)).size).toBe(1);
     for (const s of opened) s.close();
-    await Promise.all(children.map((c) => new Promise((resolve) => c.on("exit", resolve))));
+    expect(await codes).toEqual([0, 0, 0]);
   });
   it("refuses an unknown driver name with a sentence", () => {
     process.env["MCP_SAFEWRITE_SQLITE"] = "postgres";

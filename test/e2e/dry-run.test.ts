@@ -23,12 +23,12 @@ describeE2E("dry run", () => {
     // A dry run takes no key: the real call afterwards goes through.
     const real = await proxy.call("create_invoice", invoiceArgs("O-7001"));
     expect(real.isError).toBeFalsy();
-    expect(textOf(real).toLowerCase()).not.toContain("replay");
+    expect(textOf(real)).not.toContain("stored result");
     expect(sb.hitCount("create_invoice")).toBe(1);
 
     // And a dry run of the same call now says it would be a replay, still sending nothing.
     const again = await proxy.call("create_invoice", { ...invoiceArgs("O-7001"), dry_run: true });
-    expect(textOf(again).toLowerCase()).toContain("replay");
+    expect(textOf(again)).toContain("stored result");
     expect(sb.hitCount("create_invoice")).toBe(1);
   });
 

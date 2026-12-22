@@ -18,7 +18,7 @@ describeE2E("repeat safety", () => {
     expect(a.isError).toBeFalsy();
     expect(b.isError).toBeFalsy();
     expect(jsonOf(b).id).toBe(jsonOf(a).id);
-    expect(textOf(b).toLowerCase()).toContain("replay");
+    expect(textOf(b)).toContain("stored result");
     expect(writeIdOf(b)).toBe(writeIdOf(a));
     expect(sb.hitCount("create_invoice")).toBe(1);
     // The key is stripped before the call goes out.
@@ -77,7 +77,7 @@ describeE2E("repeat safety", () => {
     expect(a.isError).toBe(true);
     const b = await proxy.call("create_invoice", invoiceArgs("O-3001"));
     expect(b.isError).toBeFalsy();
-    expect(textOf(b).toLowerCase()).not.toContain("replay");
+    expect(textOf(b)).not.toContain("stored result");
     expect(sb.hitCount("create_invoice")).toBe(2);
     expect(Object.keys(sb.data().invoices)).toHaveLength(1);
   });
@@ -107,7 +107,7 @@ describeE2E("repeat safety", () => {
     const ids = new Set(results.map((r) => jsonOf(r).id));
     expect(ids.size).toBe(1);
     expect(results.every((r) => !r.isError)).toBe(true);
-    expect(results.filter((r) => textOf(r).toLowerCase().includes("replay"))).toHaveLength(7);
+    expect(results.filter((r) => textOf(r).includes("stored result"))).toHaveLength(7);
   });
 
   it("eight identical calls with no rule at all (identical-call rule) reach the upstream once", async () => {

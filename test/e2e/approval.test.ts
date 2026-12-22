@@ -93,7 +93,7 @@ describeE2E("approval", () => {
     expect(status.isError).toBeFalsy();
     expect(textOf(status)).toContain("O-9301");
     const same = await proxy.call("create_invoice", invoiceArgs("O-9301"));
-    expect(textOf(same).toLowerCase()).toContain("replay");
+    expect(textOf(same)).toContain("stored result");
     expect(sb.hitCount("create_invoice")).toBe(1);
   });
 

@@ -43,7 +43,7 @@ describeE2E("smoke", () => {
       const second = await proxy.call("create_invoice", invoiceArgs("O-1001"));
       expect(second.isError).toBeFalsy();
       expect(jsonOf(second).id).toBe(inv.id);
-      expect(textOf(second).toLowerCase()).toContain("replay");
+      expect(textOf(second)).toContain("stored result");
       expect(sb.hitCount("create_invoice")).toBe(1);
     });
   }

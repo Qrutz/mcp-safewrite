@@ -109,6 +109,7 @@ export function policy(tool: string, over: Partial<ToolPolicy> = {}): ToolPolicy
     kind: "write",
     kindSource: "default",
     dedupeWindowMs: 10 * 60_000,
+    keyWindowMs: 24 * 60 * 60_000,
     approve: false,
     timeoutMs: 5_000,
     upstreamHasIdempotencyKey: false,

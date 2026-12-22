@@ -9,6 +9,7 @@ function policy(p: Partial<ToolPolicy> = {}): ToolPolicy {
     kind: "write",
     kindSource: "default",
     dedupeWindowMs: DEFAULTS.dedupeWindowMs,
+    keyWindowMs: DEFAULTS.keyWindowMs,
     approve: false,
     timeoutMs: DEFAULTS.writeTimeoutMs,
     upstreamHasIdempotencyKey: false,
@@ -42,7 +43,10 @@ describe("schema injection", () => {
     expect(ex.def.inputSchema["required"]).toEqual(["order_id"]);
     expect(ex.def.inputSchema["additionalProperties"]).toBe(false);
     expect(ex.def.title).toBe("Create invoice");
-    expect(ex.def.outputSchema).toEqual(up.outputSchema);
+    // A write tool is listed without its output schema: the proxy answers some calls itself.
+    expect(ex.def.outputSchema).toBeUndefined();
+    expect("outputSchema" in ex.def).toBe(false);
+    expect(up.outputSchema).toBeDefined();
     expect(ex.def.annotations).toEqual(up.annotations);
     expect(ex.def._meta).toEqual(up._meta);
     expect(ex.def["icons"]).toEqual(up["icons"]);
@@ -57,8 +61,12 @@ describe("schema injection", () => {
 
   it("the key description tells the model how to use it", () => {
     expect(KEY_ARG_DESCRIPTION).toBe(
-      'Optional. A name for this one intended write, for example "invoice-for-order-1042". The same key with the same arguments returns the first result and sends nothing. Use the same key when you retry.',
+      'Optional. A name for this one intended write, for example "invoice-for-order-1042". The same key with the same arguments returns the first result and sends nothing. Use the same key when you retry. A key is remembered for 24 hours.',
     );
+    const props = (w: number | null) =>
+      (exposeTool(upstreamTool(), policy({ keyWindowMs: w }), { exposedName: "x", inject: true }).def.inputSchema["properties"] as Record<string, { description: string }>)["idempotency_key"]!.description;
+    expect(props(3_600_000)).toContain("A key is remembered for 1 hour.");
+    expect(props(null)).toContain("A key is remembered with no time limit.");
     expect(DRY_RUN_ARG_DESCRIPTION).toBe("Optional. true previews this call: shows exactly what would be sent and sends nothing.");
   });
 

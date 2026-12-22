@@ -20,18 +20,18 @@ export interface Foresight {
 /** Looks at the log, takes nothing, and says what a real call would meet. */
 export function foresee(engine: Engine, policy: ToolPolicy, parsed: ParsedCall): Foresight {
   const now = engine.now();
-  const holder = parsed.key ? engine.store.holder(policy.server, policy.tool, parsed.key.key, policy.dedupeWindowMs) : undefined;
+  const holder = parsed.key ? engine.store.holder(policy.server, policy.tool, parsed.key.key, policy.dedupeWindowMs, policy.keyWindowMs) : undefined;
   if (!holder) {
     return policy.approve
-      ? { would: "wait_for_approval", text: "A real call would wait for a person to approve it before it is sent." }
-      : { would: "send", text: "A real call would be sent." };
+      ? { would: "wait_for_approval", text: `If you make this call for real, it will wait for a person to approve it before it is sent to ${policy.server}.` }
+      : { would: "send", text: `If you make this call for real, it will be sent to ${policy.server}.` };
   }
   if (holder.argsHash !== parsed.argsHash) {
     const rule = holder.keySource === "unique" ? `${policy.tool} runs once per ${holder.keyLabel}` : `the ${holder.keyLabel} is taken`;
     return {
       would: "refuse",
       ofWrite: holder.id,
-      text: `A real call would be refused: ${rule}, and write ${holder.id} (${holder.status}, made ${when(holder.createdAt, now)}) used it with other arguments.`,
+      text: `If you make this call for real, it will be refused: ${rule}, and write ${holder.id} (${holder.status}, made ${when(holder.createdAt, now)}) used it with other arguments.`,
     };
   }
   switch (holder.status) {
@@ -39,24 +39,24 @@ export function foresee(engine: Engine, policy: ToolPolicy, parsed: ParsedCall):
       return {
         would: "replay",
         ofWrite: holder.id,
-        text: `A real call would not be sent. It would be answered with the result of write ${holder.id}, made ${when(holder.createdAt, now)} (a replay). ${holder.keySource === "unique" ? `To run it again, undo write ${holder.id} first.` : `To send it anyway, pass a new ${KEY_ARG}.`}`,
+        text: `If you make this call for real, it will not be sent. It will be answered with the stored result of write ${holder.id}, made ${when(holder.createdAt, now)}. ${holder.keySource === "unique" ? `To run it again, undo write ${holder.id} first.` : `To send it anyway, pass a new ${KEY_ARG}.`}`,
       };
     case "running":
-      return { would: "wait_for_running", ofWrite: holder.id, text: `A real call would not be sent. It would wait for write ${holder.id}, an identical call that is running now, and get its result.` };
+      return { would: "wait_for_running", ofWrite: holder.id, text: `If you make this call for real, it will not be sent. It will wait for write ${holder.id}, an identical call that is running now, and get its result.` };
     case "pending":
     case "approved":
-      return { would: "join_approval", ofWrite: holder.id, text: `A real call would not make a new request. It would join write ${holder.id}, an identical call that waits for approval.` };
+      return { would: "join_approval", ofWrite: holder.id, text: `If you make this call for real, it will not make a new request. It will join write ${holder.id}, an identical call that waits for approval.` };
     default:
       return policy.lookup
         ? {
             would: "lookup",
             ofWrite: holder.id,
-            text: `A real call would not be sent at once. Write ${holder.id}, an identical call, was sent and got no answer. The proxy would ask the tool ${policy.lookup.tool} whether it happened, then replay it or send.`,
+            text: `If you make this call for real, it will not be sent at once. Write ${holder.id}, an identical call, was sent and got no answer. The proxy will ask the tool ${policy.lookup.tool} whether it happened, then answer with the stored result or send the call.`,
           }
         : {
             would: "refuse",
             ofWrite: holder.id,
-            text: `A real call would be refused: write ${holder.id}, an identical call, was sent and got no answer. Settle it with resolve_write first.`,
+            text: `If you make this call for real, it will be refused: write ${holder.id}, an identical call, was sent and got no answer. Settle it with resolve_write first.`,
           };
   }
 }
@@ -78,7 +78,11 @@ export function undoOutlook(policy: ToolPolicy): { available: boolean; text: str
 function keyLine(policy: ToolPolicy, parsed: ParsedCall): string {
   const k = parsed.key;
   if (!k) return "Key: none. A repeat of this call would be sent again.";
-  if (k.source === "caller") return `Key: the ${k.label} from the call. It has no expiry.`;
+  if (k.source === "caller") {
+    return policy.keyWindowMs === null
+      ? `Key: the ${k.label} from the call. It is remembered with no time limit.`
+      : `Key: the ${k.label} from the call. It is remembered for ${span(policy.keyWindowMs)}. After that the same key is a new call.`;
+  }
   if (k.source === "unique") {
     return `Key: declared. ${policy.tool} runs once per ${k.label}. It has no expiry.${k.alsoCarried ? ` The ${k.alsoCarried} in the call does not change that.` : ""}`;
   }
@@ -171,5 +175,10 @@ export async function dryRunCall(engine: Engine, policy: ToolPolicy, parsed: Par
     sight.text,
     undo.text,
   ].join(" ");
-  return withNote(result && typeof result === "object" ? result : { content: [] }, note, { ...facts, id: row.id, status: "dry_run", native: true, upstreamSawCall: true }, "end");
+  return withNote(result && typeof result === "object" ? result : { content: [] }, note, { ...facts, id: row.id, status: "dry_run", native: true, upstreamSawCall: true }, "end", {
+    write_id: row.id,
+    replayed: false,
+    undo_available: false,
+    dry_run: true,
+  });
 }

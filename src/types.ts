@@ -76,6 +76,8 @@ export interface ToolConfig {
   timeout?: number | string;
   /** Milliseconds or a duration. 0 turns the identical-call rule off for this tool. */
   dedupeWindow?: number | string;
+  /** Milliseconds, a duration, or "forever". How long a caller idempotency_key is remembered. Default 24h. */
+  keyWindow?: number | string;
   /** One sentence shown to the agent in the tool description. */
   note?: string;
 }
@@ -102,6 +104,8 @@ export interface ServerConfig {
   /** Default true. False: do not add idempotency_key and dry_run to tool schemas. */
   inject?: boolean;
   dedupeWindow?: number | string;
+  /** How long a caller idempotency_key is remembered on this server. A duration or "forever". */
+  keyWindow?: number | string;
   timeout?: number | string;
   tools?: Record<string, ToolConfig>;
 }
@@ -113,6 +117,8 @@ export interface SafewriteConfig {
   /** "30d", "forever". Default 30d. */
   retention?: string;
   dedupeWindow?: number | string;
+  /** How long a caller idempotency_key is remembered. A duration or "forever". Default 24h. */
+  keyWindow?: number | string;
   approval?: {
     /** How long one call waits before answering "still pending". Default 45s. */
     wait?: number | string;
@@ -153,6 +159,8 @@ export interface ToolPolicy {
   unique?: string[];
   /** 0 means off. Already 0 for read-looking names of unclassified tools. */
   dedupeWindowMs: number;
+  /** How long a caller idempotency_key holds. null: it never lets go. */
+  keyWindowMs: number | null;
   approve: boolean;
   dryRun?: DryRunConfig;
   /** undefined: nothing declared. false: declared as not undoable. */
@@ -384,6 +392,8 @@ export const OWN_TOOL_NAMES = ["recent_writes", "undo_write", "approval_status",
 
 export const DEFAULTS = {
   dedupeWindowMs: 10 * 60_000,
+  /** How long a caller idempotency_key is remembered. */
+  keyWindowMs: 24 * 60 * 60_000,
   writeTimeoutMs: 5 * 60_000,
   readTimeoutMs: 60_000,
   approvalWaitMs: 45_000,

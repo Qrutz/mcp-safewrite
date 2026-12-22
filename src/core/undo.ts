@@ -125,6 +125,7 @@ function staysList(engine: Engine, row: WriteRow): string {
     `- Its result: ${shortResult(row.result, 240)}`,
   ];
   for (const s of renderStays(row, policy)) lines.push(`- ${s}`);
+  lines.push("This list is what the log knows. Later calls may have changed these things: see recent_writes.");
   return `What stays:\n${lines.join("\n")}`;
 }
 
@@ -167,7 +168,7 @@ export function undoAnswer(engine: Engine, o: SendOutcome): ToolResult {
     ]
       .filter((s) => s !== "")
       .join(" ");
-    return withNote(o.live ?? row.result ?? { content: [] }, note, { ...meta, undone: true }, "end");
+    return withNote(o.live ?? row.result ?? { content: [] }, note, { ...meta, undone: true }, "end", { write_id: row.id, replayed: false, undo_available: false, undoes: target });
   }
   if (row.status === "failed") {
     const text = `Undo ${row.id} of write ${target} failed. ${sentence(row.detail)} Write ${target} is still logged as done. You can call undo_write for it again.`;

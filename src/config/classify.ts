@@ -3,7 +3,7 @@
  */
 
 import { DEFAULTS, type KindSource, type Preset, type SafewriteConfig, type ServerConfig, type ToolConfig, type ToolPolicy } from "../types.js";
-import { parseDuration } from "./duration.js";
+import { parseDuration, parseKeyWindow } from "./duration.js";
 
 /** The parts of an upstream tool definition that classification reads. */
 export interface ToolShape {
@@ -135,7 +135,7 @@ export function resolveTool(args: {
   server: ServerConfig;
   tool: ToolShape;
   preset?: Preset;
-  config?: Pick<SafewriteConfig, "dedupeWindow">;
+  config?: Pick<SafewriteConfig, "dedupeWindow" | "keyWindow">;
 }): ResolvedTool {
   const { serverName, server, tool, preset } = args;
   const warnings: string[] = [];
@@ -164,6 +164,16 @@ export function resolveTool(args: {
   dedupeWindowMs = durationOf(cTool.dedupeWindow, `${where}: dedupeWindow`) ?? dedupeWindowMs;
   if (kind === "read") dedupeWindowMs = 0;
 
+  // caller key window: later levels win, "forever" is null
+  let keyWindowMs: number | null = DEFAULTS.keyWindowMs;
+  const keyWindows: Array<[number | string | undefined, string]> = [
+    [args.config?.keyWindow, "keyWindow"],
+    [pTool.keyWindow, `${where}: the preset keyWindow`],
+    [server.keyWindow, `Server "${serverName}": keyWindow`],
+    [cTool.keyWindow, `${where}: keyWindow`],
+  ];
+  for (const [v, what] of keyWindows) if (v !== undefined) keyWindowMs = parseKeyWindow(v, what);
+
   // approval
   let approve = pTool.approve ?? false;
   if (server.approve === "writes") approve = true;
@@ -189,6 +199,7 @@ export function resolveTool(args: {
     kind,
     kindSource: classification.source,
     dedupeWindowMs,
+    keyWindowMs,
     approve,
     timeoutMs,
     upstreamHasIdempotencyKey: props !== undefined && "idempotency_key" in props,
@@ -208,17 +219,19 @@ export function resolveTool(args: {
 }
 
 /** Tool names a config or preset mentions that the server does not have. One sentence each. */
+/**
+ * Tools a preset has settings for that this server does not list. Server versions
+ * differ, so this is normal and is not a warning. `check` shows it in one line.
+ */
+export function presetMissingTools(server: ServerConfig, preset: Preset | undefined, toolNames: Set<string>): string[] {
+  if (!preset) return [];
+  return Object.keys(preset.tools ?? {}).filter((t) => !toolNames.has(t) && !server.tools?.[t]);
+}
+
 export function missingToolWarnings(serverName: string, server: ServerConfig, preset: Preset | undefined, toolNames: Set<string>): string[] {
   const out: string[] = [];
   for (const t of Object.keys(server.tools ?? {})) {
     if (!toolNames.has(t)) out.push(`Server "${serverName}": the config has settings for tool "${t}", but the server has no tool by that name.`);
-  }
-  if (preset) {
-    for (const t of Object.keys(preset.tools ?? {})) {
-      if (!toolNames.has(t) && !server.tools?.[t]) {
-        out.push(`Server "${serverName}": the ${preset.name} preset has settings for tool "${t}", but this server has no tool by that name.`);
-      }
-    }
   }
   const refs: Array<[string, string, string]> = [];
   const collect = (owner: string, tc: ToolConfig) => {

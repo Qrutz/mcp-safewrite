@@ -321,23 +321,30 @@ export class SqliteStore implements Store {
   }
 
   /** The row after the rules that depend on time were applied to it. */
-  freshRow(row: WriteRow, dedupeWindowMs?: number): WriteRow {
-    if (!this.needsFreshen(row, dedupeWindowMs)) return row;
+  freshRow(row: WriteRow, dedupeWindowMs?: number, keyWindowMs?: number | null): WriteRow {
+    if (!this.needsFreshen(row, dedupeWindowMs, keyWindowMs)) return row;
     return this.db.tx(() => {
       const again = this.getRow(row.id);
-      return again ? this.freshen(again, dedupeWindowMs) : row;
+      return again ? this.freshen(again, dedupeWindowMs, keyWindowMs) : row;
     });
   }
 
-  private needsFreshen(row: WriteRow, dedupeWindowMs?: number): boolean {
+  private needsFreshen(row: WriteRow, dedupeWindowMs?: number, keyWindowMs?: number | null): boolean {
     const now = this.now();
     if (row.status === "running") return this.instanceDead(row.instance, now);
     if (row.status === "pending") return row.approval.expiresAt !== null && now >= row.approval.expiresAt;
     if (row.status === "approved") return now >= this.approvedDeadline(row);
-    if (dedupeWindowMs !== undefined && row.holdsKey && row.keySource === "auto" && (row.status === "ok" || row.status === "unknown")) {
-      return now - row.createdAt >= dedupeWindowMs;
-    }
-    return false;
+    return this.keyTimedOut(row, now, dedupeWindowMs, keyWindowMs);
+  }
+
+  /**
+   * True when the row's key is past its time: an automatic key after the tool's dedupe
+   * window, a caller key after the tool's key window. A declared key never times out.
+   */
+  private keyTimedOut(row: WriteRow, now: number, dedupeWindowMs?: number, keyWindowMs?: number | null): boolean {
+    if (!row.holdsKey || (row.status !== "ok" && row.status !== "unknown")) return false;
+    const windowMs = row.keySource === "auto" ? dedupeWindowMs : row.keySource === "caller" ? keyWindowMs : undefined;
+    return windowMs !== undefined && windowMs !== null && now - row.createdAt >= windowMs;
   }
 
   /** An approved call that nobody sent expires as long after the decision as the request was given to be decided. */
@@ -351,9 +358,10 @@ export class SqliteStore implements Store {
    *  - running, and its proxy instance stopped heartbeating: unknown. It keeps its key.
    *  - pending past its time: expired. Key freed.
    *  - approved and not sent for as long again: expired. Key freed.
-   *  - an automatic key older than the tool's window lets go.
+   *  - an automatic key older than the tool's dedupe window lets go.
+   *  - a caller key older than the tool's key window lets go.
    */
-  freshen(row: WriteRow, dedupeWindowMs?: number): WriteRow {
+  freshen(row: WriteRow, dedupeWindowMs?: number, keyWindowMs?: number | null): WriteRow {
     const now = this.now();
     if (row.status === "running" && this.instanceDead(row.instance, now)) {
       this.db
@@ -372,16 +380,10 @@ export class SqliteStore implements Store {
         .run(now, "This call was approved, and no proxy sent it in time. Nothing was sent.", row.id);
       row = this.getRow(row.id) ?? row;
     }
-    if (
-      dedupeWindowMs !== undefined &&
-      row.holdsKey &&
-      row.keySource === "auto" &&
-      (row.status === "ok" || row.status === "unknown") &&
-      now - row.createdAt >= dedupeWindowMs
-    ) {
-      // After the window an identical call is a new call. That also holds for a call
-      // whose answer was lost: the automatic rule is a short guard against retries,
-      // not a promise that lasts.
+    if (this.keyTimedOut(row, now, dedupeWindowMs, keyWindowMs)) {
+      // After the window an identical call, or the same caller key, is a new call. That
+      // also holds for a call whose answer was lost: these rules guard against retries,
+      // they are not a promise that lasts. A declared rule is, and never gets here.
       this.db.prepare("UPDATE writes SET holds_key = 0 WHERE id = ?").run(row.id);
       row = this.getRow(row.id) ?? row;
     }
@@ -425,10 +427,10 @@ export class SqliteStore implements Store {
   }
 
   /** The row that holds a key right now, after the time rules. Read only when nothing needs to change. */
-  holder(server: string, tool: string, key: string, dedupeWindowMs?: number): WriteRow | undefined {
+  holder(server: string, tool: string, key: string, dedupeWindowMs?: number, keyWindowMs?: number | null): WriteRow | undefined {
     const r = this.db.prepare("SELECT * FROM writes WHERE server = ? AND tool = ? AND key = ? AND holds_key = 1").get(server, tool, key);
     if (!r) return undefined;
-    const row = this.freshRow(toRow(r), dedupeWindowMs);
+    const row = this.freshRow(toRow(r), dedupeWindowMs, keyWindowMs);
     return row.holdsKey ? row : undefined;
   }
 
@@ -498,14 +500,14 @@ export class SqliteStore implements Store {
    * it go if the time rules say so, and insert. Whoever inserts runs. Everyone else gets
    * the holder back. The unique index is the backstop.
    */
-  claim(n: NewRow, dedupeWindowMs: number): ClaimOutcome {
+  claim(n: NewRow, dedupeWindowMs: number, keyWindowMs?: number | null): ClaimOutcome {
     return this.db.tx(() => {
       if (n.instance) this.heartbeat(n.instance);
       const key = n.key?.key;
       if (key) {
         const r = this.db.prepare("SELECT * FROM writes WHERE server = ? AND tool = ? AND key = ? AND holds_key = 1").get(n.server, n.tool, key);
         if (r) {
-          const h = this.freshen(toRow(r), dedupeWindowMs);
+          const h = this.freshen(toRow(r), dedupeWindowMs, keyWindowMs);
           if (h.holdsKey) return { holder: h };
         }
       }

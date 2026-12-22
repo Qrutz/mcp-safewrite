@@ -35,7 +35,7 @@ describeE2E("lost answer", () => {
 
     const again = await proxy.call("create_invoice", invoiceArgs("O-6001"));
     expect(again.isError).toBeFalsy();
-    expect(textOf(again).toLowerCase()).toContain("replay");
+    expect(textOf(again)).toContain("stored result");
     expect(sb.hitCount("create_invoice")).toBe(1);
   });
 

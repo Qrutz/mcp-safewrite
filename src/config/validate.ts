@@ -128,7 +128,17 @@ export function checkDuration(v: unknown, field: string, where: string, problems
   }
 }
 
-const TOOL_FIELDS = ["kind", "unique", "approve", "dryRun", "undo", "stays", "lookup", "redact", "timeout", "dedupeWindow", "note"] as const;
+/** A duration, or "forever". */
+export function checkKeyWindow(v: unknown, field: string, where: string, problems: Problems): boolean {
+  if (typeof v === "string" && v.trim().toLowerCase() === "forever") return true;
+  if (typeof v !== "number" && typeof v !== "string") {
+    problems.add(where, `"${field}" must be a duration like "24h", a number of milliseconds, or "forever". Got ${describeType(v)}.`);
+    return false;
+  }
+  return checkDuration(v, field, where, problems);
+}
+
+const TOOL_FIELDS = ["kind", "unique", "approve", "dryRun", "undo", "stays", "lookup", "redact", "timeout", "dedupeWindow", "keyWindow", "note"] as const;
 
 function checkCallSpec(v: unknown, field: string, where: string, problems: Problems): v is ToolCallSpec {
   if (!isPlainObject(v)) {
@@ -156,6 +166,7 @@ export function validateToolConfig(v: unknown, where: string, problems: Problems
   if (v["redact"] !== undefined) checkStringList(v["redact"], "redact", where, problems, '["card_number"]');
   if (v["timeout"] !== undefined) checkDuration(v["timeout"], "timeout", where, problems);
   if (v["dedupeWindow"] !== undefined) checkDuration(v["dedupeWindow"], "dedupeWindow", where, problems);
+  if (v["keyWindow"] !== undefined) checkKeyWindow(v["keyWindow"], "keyWindow", where, problems);
   if (v["note"] !== undefined) checkString(v["note"], "note", where, problems);
   if (v["dryRun"] !== undefined) validateDryRun(v["dryRun"], where, problems);
   if (v["undo"] !== undefined) validateUndo(v["undo"], where, problems);

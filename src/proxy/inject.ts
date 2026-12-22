@@ -1,10 +1,10 @@
 /**
  * The tool definitions the agent sees. Write tools gain `idempotency_key` and
- * `dry_run` (DESIGN section 2) and one sentence in the description. Read tools
- * pass through unchanged. The upstream object is never changed.
+ * `dry_run` (DESIGN section 2) and one sentence in the description, and lose
+ * their `outputSchema`. Read tools pass through unchanged. The upstream object is never changed.
  */
 
-import { DRY_RUN_ARG, KEY_ARG, type ToolPolicy } from "../types.js";
+import { DEFAULTS, DRY_RUN_ARG, KEY_ARG, type ToolPolicy } from "../types.js";
 
 /** A tool definition as it travels over MCP. Fields the proxy does not know are kept. */
 export interface ToolDef {
@@ -19,7 +19,14 @@ export interface ToolDef {
 }
 
 export const KEY_ARG_DESCRIPTION =
-  'Optional. A name for this one intended write, for example "invoice-for-order-1042". The same key with the same arguments returns the first result and sends nothing. Use the same key when you retry.';
+  'Optional. A name for this one intended write, for example "invoice-for-order-1042". The same key with the same arguments returns the first result and sends nothing. Use the same key when you retry. A key is remembered for 24 hours.';
+
+/** The key description for a tool, with the tool's own key window in it. */
+export function keyArgDescription(keyWindowMs: number | null): string {
+  if (keyWindowMs === DEFAULTS.keyWindowMs) return KEY_ARG_DESCRIPTION;
+  const held = keyWindowMs === null ? "A key is remembered with no time limit." : `A key is remembered for ${durationWords(keyWindowMs)}.`;
+  return KEY_ARG_DESCRIPTION.replace("A key is remembered for 24 hours.", held);
+}
 export const DRY_RUN_ARG_DESCRIPTION = "Optional. true previews this call: shows exactly what would be sent and sends nothing.";
 
 export type InjectSkipReason = "read" | "inject_off" | "combinator" | "not_object";
@@ -96,7 +103,7 @@ export function exposeTool(upstream: ToolDef, policy: ToolPolicy, opts: { expose
     const props = (upstream.inputSchema["properties"] ?? {}) as Record<string, unknown>;
     const nextProps: Record<string, unknown> = { ...props };
     if (!(KEY_ARG in props)) {
-      nextProps[KEY_ARG] = { type: "string", description: KEY_ARG_DESCRIPTION };
+      nextProps[KEY_ARG] = { type: "string", description: keyArgDescription(policy.keyWindowMs) };
       injected = true;
     }
     if (!(DRY_RUN_ARG in props)) {
@@ -108,6 +115,10 @@ export function exposeTool(upstream: ToolDef, policy: ToolPolicy, opts: { expose
   const keyArgAvailable = skip === undefined || policy.upstreamHasIdempotencyKey;
   const sentence = writeSentence(policy, keyArgAvailable, opts.note);
   const def: ToolDef = { ...upstream, name: opts.exposedName, inputSchema };
+  // The proxy answers some calls to a write tool itself (a preview, a pending approval, a
+  // refusal) and adds a note to the rest. The upstream's output schema no longer
+  // describes every answer, so it is not advertised.
+  delete def.outputSchema;
   if (sentence) def.description = upstream.description && upstream.description.trim() !== "" ? `${upstream.description}\n\n${sentence}` : sentence;
   const out: ExposedTool = { def, injected };
   if (skip) out.skip = skip;

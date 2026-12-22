@@ -23,17 +23,38 @@ export function refuse(text: string, meta: Record<string, unknown> = {}): ToolRe
   return say(text, { refused: true, ...meta }, true);
 }
 
+/** The key the proxy adds to a write result's structured content. */
+export const STRUCTURED_KEY = "mcp_safewrite";
+
+/** What the proxy says about a write inside its structured content. */
+export interface WriteFacts {
+  write_id: string;
+  replayed: boolean;
+  undo_available: boolean;
+  [k: string]: unknown;
+}
+
 /**
  * An upstream result with a note block added and the facts in `_meta`. The upstream's
- * blocks and its structured content are passed on as they are.
+ * blocks are passed on as they are.
+ *
+ * Some clients show the model only `structuredContent` when a result has it, and drop
+ * the content blocks. So when `facts` is given and the result has structured content,
+ * a copy of it gains one key, `mcp_safewrite`, with the note and the facts. The object
+ * that came in (the upstream's, or the stored one) is never changed.
  */
-export function withNote(result: ToolResult, note: string | null, meta: Record<string, unknown>, where: "start" | "end"): ToolResult {
+export function withNote(result: ToolResult, note: string | null, meta: Record<string, unknown>, where: "start" | "end", facts?: WriteFacts): ToolResult {
   const content = Array.isArray(result.content) ? [...result.content] : [];
   if (note) {
     if (where === "start") content.unshift(textBlock(`${TAG} ${note}`));
     else content.push(textBlock(`${TAG} ${note}`));
   }
-  return { ...result, content, _meta: { ...(result._meta ?? {}), [META_KEY]: meta } };
+  const out: ToolResult = { ...result, content, _meta: { ...(result._meta ?? {}), [META_KEY]: meta } };
+  const sc: unknown = result.structuredContent;
+  if (facts && note && sc !== null && typeof sc === "object" && !Array.isArray(sc)) {
+    out.structuredContent = { ...(sc as Record<string, unknown>), [STRUCTURED_KEY]: { note, ...facts } };
+  }
+  return out;
 }
 
 function plural(n: number, word: string): string {

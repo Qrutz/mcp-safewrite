@@ -7,7 +7,7 @@
 import type { PolicySource, Preset, SafewriteConfig, ServerConfig, ToolPolicy } from "../types.js";
 import { computeExposedNames, type UpstreamName } from "../proxy/naming.js";
 import { exposeTool, type ExposedTool, type ToolDef } from "../proxy/inject.js";
-import { missingToolWarnings, resolveTool, type ResolvedTool } from "./classify.js";
+import { missingToolWarnings, presetMissingTools, resolveTool, type ResolvedTool } from "./classify.js";
 import { loadPresets, matchPreset, type PresetMatch } from "./presets.js";
 
 interface ServerEntry {
@@ -20,6 +20,8 @@ interface ServerEntry {
   problem?: string;
   /** True once a tool list has been received. */
   listed: boolean;
+  /** Tools the preset has settings for that this server does not list. */
+  presetMissing?: string[];
 }
 
 export interface ExposedEntry extends ExposedTool {
@@ -98,6 +100,7 @@ export class PolicyRegistry implements PolicySource {
       entry.resolved.set(t.name, r);
     }
     for (const w of missingToolWarnings(server, entry.config, entry.preset?.preset, seen)) this.warn(w);
+    entry.presetMissing = presetMissingTools(entry.config, entry.preset?.preset, seen);
     this.recompute();
     return JSON.stringify(this.exposed.map((e) => e.def)) !== before;
   }
@@ -168,6 +171,11 @@ export class PolicyRegistry implements PolicySource {
 
   presetFor(server: string): PresetMatch | undefined {
     return this.entries.get(server)?.preset;
+  }
+
+  /** Tools the matched preset has settings for that this server version does not have. Not a warning. */
+  presetMissingTools(server: string): string[] {
+    return this.entries.get(server)?.presetMissing ?? [];
   }
 
   serverConfig(server: string): ServerConfig | undefined {

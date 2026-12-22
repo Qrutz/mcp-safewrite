@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openStore } from "../../../src/core/index.js";
@@ -112,11 +113,26 @@ describe("retention", () => {
   });
 });
 
+/** Why a driver cannot be used on this Node, or undefined when it loads. */
+function driverMissing(driver: "node" | "better-sqlite3"): string | undefined {
+  const req = createRequire(join(process.cwd(), "package.json"));
+  try {
+    req(driver === "node" ? "node:sqlite" : "better-sqlite3");
+    return undefined;
+  } catch (e) {
+    return driver === "node"
+      ? `Node ${process.version} has no node:sqlite (it needs Node 22.13 or later). The better-sqlite3 case covers this Node.`
+      : `better-sqlite3 does not load on Node ${process.version}: ${(e as Error).message}`;
+  }
+}
+
 describe.each(["node", "better-sqlite3"] as const)("the store on the %s driver", (driver) => {
   afterEach(() => {
     delete process.env["MCP_SAFEWRITE_SQLITE"];
   });
-  it("runs the whole life of a write", async () => {
+  it("runs the whole life of a write", async (ctx) => {
+    const missing = driverMissing(driver);
+    if (missing) ctx.skip(missing);
     process.env["MCP_SAFEWRITE_SQLITE"] = driver;
     const pol = [policy("pay", { unique: ["ref"] }), policy("wire", { approve: true }), policy("post")];
     const w = makeWorld(pol);

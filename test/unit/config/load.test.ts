@@ -134,6 +134,13 @@ describe("config loading", () => {
     expect(problemsOf({ servers: { a: { command: "x" } }, retention: "forever", approval: { wait: "45s", timeout: "10m" }, dedupeWindow: 0 })).toEqual([]);
     expect(problemsOf({ servers: { a: { command: "x" } }, approval: { wait: "soon" } }).join()).toMatch(/approval.wait/);
   });
+
+  it("takes keyWindow at the top, on a server and on a tool, as a duration or forever", () => {
+    expect(problemsOf({ keyWindow: "24h", servers: { a: { command: "x", keyWindow: "forever", tools: { t: { keyWindow: 60000 } } } } })).toEqual([]);
+    expect(problemsOf({ keyWindow: "a day", servers: { a: { command: "x" } } }).join()).toMatch(/keyWindow/);
+    expect(problemsOf({ servers: { a: { command: "x", keyWindow: true } } }).join()).toMatch(/"keyWindow" must be a duration like "24h", a number of milliseconds, or "forever"/);
+    expect(problemsOf({ servers: { a: { command: "x", tools: { t: { keyWindow: "sometimes" } } } } }).join()).toMatch(/keyWindow/);
+  });
 });
 
 describe("environment expansion", () => {

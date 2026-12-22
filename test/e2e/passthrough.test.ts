@@ -50,7 +50,7 @@ describeE2E("pass-through and log", () => {
     expect(a.isError, textOf(a)).toBeFalsy();
     const b = await proxy.call("create_invoice", invoiceArgs("O-11101"));
     expect(jsonOf(b).id).toBe(jsonOf(a).id);
-    expect(textOf(b).toLowerCase()).toContain("replay");
+    expect(textOf(b)).toContain("stored result");
     expect(sb.hitCount("create_invoice")).toBe(1);
     // Different arguments are a different call.
     await proxy.call("create_invoice", invoiceArgs("O-11102"));

@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { ROOT, Sandbox, textOf, writeIdOf } from "../harness/index.js";
+import { ERAS, ROOT, Sandbox, textOf, writeIdOf } from "../harness/index.js";
 import { describeE2E } from "../harness/configs.js";
 
 let sb: Sandbox;
@@ -49,7 +49,7 @@ describeE2E("reference servers", () => {
     const id = writeIdOf(a);
     expect(id).toBeTruthy();
     const b = await proxy.call("create_entities", args);
-    expect(textOf(b).toLowerCase()).toContain("replay");
+    expect(textOf(b)).toContain("stored result");
     const rows = (await sb.log()).filter((r) => r.tool === "create_entities");
     expect(rows).toHaveLength(1);
     // read_graph is a read: not logged.
@@ -66,6 +66,55 @@ describeE2E("reference servers", () => {
       expect(textOf(after)).not.toContain("Test Entity 1");
     }
   });
+
+  for (const era of ERAS) {
+    it(`memory, ${era} client: the note rides in structured content, and the client accepts every answer`, async (ctx) => {
+      sb = Sandbox.create(`ref-memory-sc-${era}`);
+      const env = { MEMORY_FILE_PATH: sb.path("memory.jsonl") };
+      const why = await cannotStart(BIN("mcp-server-memory"), [], env);
+      if (why) ctx.skip(why);
+
+      // The upstream declares an output schema for its tools and answers with structured content.
+      const direct = new Client({ name: "direct", version: "1" });
+      await direct.connect(new StdioClientTransport({ command: BIN("mcp-server-memory"), args: [], env: { PATH: process.env.PATH ?? "", ...env }, stderr: "pipe" }));
+      const upstreamTools = (await direct.listTools()).tools;
+      await direct.close();
+      expect(upstreamTools.find((t) => t.name === "create_entities")?.outputSchema).toBeDefined();
+
+      const proxy = await sb.start({ era, config: { servers: { memory: { command: BIN("mcp-server-memory"), env } } } });
+      // The client validates structured content against the listed output schema, so list first.
+      const tools = await proxy.listTools();
+      expect(tools.find((t) => t.name === "create_entities")?.outputSchema).toBeUndefined();
+      // A read keeps its schema as the upstream wrote it.
+      expect(tools.find((t) => t.name === "read_graph")?.outputSchema).toEqual(upstreamTools.find((t) => t.name === "read_graph")?.outputSchema);
+
+      const args = { entities: [{ name: "Acme", entityType: "company", observations: ["made by the e2e test"] }] };
+      const dry = await proxy.call("create_entities", { ...args, dry_run: true });
+      expect(dry.isError, textOf(dry)).toBeFalsy();
+      expect(textOf(dry)).toContain("If you make this call for real, it will be sent to memory.");
+
+      const first = await proxy.call("create_entities", args);
+      expect(first.isError, textOf(first)).toBeFalsy();
+      const id = writeIdOf(first);
+      const a = first.structuredContent?.["mcp_safewrite"] as Record<string, unknown>;
+      expect(a).toMatchObject({ write_id: id, replayed: false });
+      expect(typeof a["undo_available"]).toBe("boolean");
+      expect(textOf(first)).toContain(String(a["note"]));
+      expect(first.structuredContent?.["entities"]).toBeDefined();
+
+      const second = await proxy.call("create_entities", args);
+      expect(second.isError, textOf(second)).toBeFalsy();
+      const b = second.structuredContent?.["mcp_safewrite"] as Record<string, unknown>;
+      expect(b).toMatchObject({ write_id: id, replayed: true });
+      expect(String(b["note"])).toContain("Nothing was sent: this is the stored result of an identical call made");
+      expect(second.structuredContent?.["entities"]).toEqual(first.structuredContent?.["entities"]);
+
+      // A read is passed through with nothing added.
+      const graph = await proxy.call("read_graph", {});
+      expect(graph.structuredContent).toBeDefined();
+      expect(graph.structuredContent?.["mcp_safewrite"]).toBeUndefined();
+    });
+  }
 
   it("filesystem: write_file twice with the same content is one write", async (ctx) => {
     sb = Sandbox.create("ref-fs");
@@ -84,7 +133,7 @@ describeE2E("reference servers", () => {
     writeFileSync(file, "edited by a person");
     const b = await proxy.call("write_file", args);
     expect(b.isError).toBeFalsy();
-    expect(textOf(b).toLowerCase()).toContain("replay");
+    expect(textOf(b)).toContain("stored result");
     expect(readFileSync(file, "utf8")).toBe("edited by a person");
     expect((await sb.log()).filter((r) => r.tool === "write_file")).toHaveLength(1);
 

@@ -8,6 +8,7 @@ import { dirname, resolve } from "node:path";
 import type { SafewriteConfig, ServerConfig, ToolConfig } from "../types.js";
 import { parseJsonc } from "./jsonc.js";
 import {
+  checkKeyWindow,
   Problems,
   checkBoolean,
   checkDuration,
@@ -42,7 +43,7 @@ export interface LoadOptions {
   presets?: readonly string[];
 }
 
-const TOP_FIELDS = ["servers", "mcpServers", "state", "retention", "dedupeWindow", "approval", "notes", "$schema"] as const;
+const TOP_FIELDS = ["servers", "mcpServers", "state", "retention", "dedupeWindow", "keyWindow", "approval", "notes", "$schema"] as const;
 const SERVER_FIELDS = [
   "command",
   "args",
@@ -57,6 +58,7 @@ const SERVER_FIELDS = [
   "approve",
   "inject",
   "dedupeWindow",
+  "keyWindow",
   "timeout",
   "tools",
   // Accepted so a block copied from a client config works as is.
@@ -130,6 +132,9 @@ export function parseConfig(raw: unknown, opts: LoadOptions & { intro?: string }
   }
   if (top["dedupeWindow"] !== undefined && checkDuration(top["dedupeWindow"], "dedupeWindow", "The config", problems)) {
     config.dedupeWindow = top["dedupeWindow"] as number | string;
+  }
+  if (top["keyWindow"] !== undefined && checkKeyWindow(top["keyWindow"], "keyWindow", "The config", problems)) {
+    config.keyWindow = top["keyWindow"] as number | string;
   }
   if (top["notes"] !== undefined && checkBoolean(top["notes"], "notes", "The config", problems)) config.notes = top["notes"] as boolean;
   if (top["approval"] !== undefined) {
@@ -238,6 +243,9 @@ function parseServer(
   if (s["inject"] !== undefined && checkBoolean(s["inject"], "inject", where, problems)) out.inject = s["inject"] as boolean;
   if (s["dedupeWindow"] !== undefined && checkDuration(s["dedupeWindow"], "dedupeWindow", where, problems)) {
     out.dedupeWindow = s["dedupeWindow"] as number | string;
+  }
+  if (s["keyWindow"] !== undefined && checkKeyWindow(s["keyWindow"], "keyWindow", where, problems)) {
+    out.keyWindow = s["keyWindow"] as number | string;
   }
   if (s["timeout"] !== undefined && checkDuration(s["timeout"], "timeout", where, problems)) out.timeout = s["timeout"] as number | string;
   if (s["tools"] !== undefined) {

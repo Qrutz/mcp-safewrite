@@ -49,8 +49,12 @@ describe("a plain write", () => {
     expect(w.upstream.calls[0]?.opts.signal).toBeUndefined();
     expect(r.content).toHaveLength(2);
     expect(r.content[0]).toEqual({ type: "text", text: "sent" });
-    expect(r.structuredContent).toEqual({ id: "m1" });
     const m = meta(r);
+    // The note also rides in the structured content, for clients that show the model only that.
+    expect(r.structuredContent).toEqual({
+      id: "m1",
+      mcp_safewrite: { note: String(r.content[1]?.["text"]).replace("[mcp-safewrite] ", ""), write_id: m["id"], replayed: false, undo_available: false },
+    });
     expect(text(r)).toContain(`Write ${String(m["id"])} is logged.`);
     expect(text(r)).toContain("It cannot be undone: no inverse is declared");
     expect(r._meta?.["up"]).toBe(1);
@@ -64,6 +68,27 @@ describe("a plain write", () => {
     const r = await w.call("send", { to: "ann" });
     expect(r.content).toHaveLength(1);
     expect(meta(r)["status"]).toBe("ok");
+  });
+  it("with notes off: a fresh write's structured content is the upstream's, a replay still says it is one", async () => {
+    const w = makeWorld([policy("send")], { core: { notes: false } });
+    const upstreamObject = { id: "m1" };
+    w.upstream.on("send", () => ({ content: [{ type: "text", text: "sent" }], structuredContent: upstreamObject }));
+    const fresh = await w.call("send", { to: "ann" });
+    expect(fresh.structuredContent).toEqual({ id: "m1" });
+    const again = await w.call("send", { to: "ann" });
+    expect(again.content).toHaveLength(2);
+    expect(again.structuredContent).toMatchObject({ id: "m1", mcp_safewrite: { write_id: meta(fresh)["id"], replayed: true, undo_available: false } });
+    // The upstream's object was never changed.
+    expect(upstreamObject).toEqual({ id: "m1" });
+  });
+  it("says in the structured content when undo is available, and leaves a result without structured content alone", async () => {
+    const w = makeWorld([policy("make", { undo: { tool: "unmake", args: { id: "$result.id" } } }), policy("unmake"), policy("plain")]);
+    w.upstream.on("make", () => ({ content: [{ type: "text", text: "made" }], structuredContent: { id: "x1" } }));
+    const made = await w.call("make", { n: 1 });
+    expect(made.structuredContent?.["mcp_safewrite"]).toMatchObject({ replayed: false, undo_available: true });
+    const plain = await w.call("plain", { n: 1 });
+    expect(plain.structuredContent).toBeUndefined();
+    expect((await w.call("plain", { n: 1 })).structuredContent).toBeUndefined();
   });
   it("forwards the upstream's own idempotency_key and uses it as the key", async () => {
     const w = makeWorld([policy("pay", { upstreamHasIdempotencyKey: true })]);
@@ -103,10 +128,14 @@ describe("replay", () => {
     expect(second.content).toHaveLength(2);
     expect(second.content[0]).toEqual({ type: "text", text: "sent" });
     const note = String(second.content[1]?.["text"]);
-    expect(note).toContain(`This is a replay of write ${id}, first made 3 minutes ago`);
-    expect(note).toContain("Nothing was sent this time.");
-    expect(note).toContain("pass a new idempotency_key");
-    expect(second.structuredContent).toEqual({ id: "m1" });
+    expect(note).toContain(`Nothing was sent: the idempotency_key "k1" was first used 3 minutes ago with these arguments, and this is the stored result of that call (write ${id}).`);
+    expect(note).toContain("A key is remembered for 24 hours. To send the call again, pass a new idempotency_key.");
+    expect(second.structuredContent).toEqual({
+      id: "m1",
+      mcp_safewrite: { note: note.replace("[mcp-safewrite] ", ""), write_id: id, replayed: true, undo_available: false },
+    });
+    // The stored copy and the first answer were not changed by the second.
+    expect(w.core.store.get(id)?.result?.structuredContent).toEqual({ id: "m1" });
     expect(second.isError).toBeUndefined();
     expect(meta(second)).toMatchObject({ replayed: true, replayOf: id, sent: false });
     expect(w.core.store.get(id)?.replays).toBe(1);
@@ -429,6 +458,59 @@ describe("client cancel", () => {
   });
 });
 
+describe("the caller key window", () => {
+  it("a caller key is remembered for 24 hours, then the same key is a new call", async () => {
+    const w = makeWorld([policy("delete_entity", { dedupeWindowMs: 0 })]);
+    const first = await w.call("delete_entity", { name: "acme", idempotency_key: "delete-entity-acme" });
+    w.clock.t += 23 * 3_600_000;
+    const inside = await w.call("delete_entity", { name: "acme", idempotency_key: "delete-entity-acme" });
+    expect(meta(inside)["replayed"]).toBe(true);
+    expect(text(inside)).toContain('the idempotency_key "delete-entity-acme" was first used 23 hours ago');
+    w.clock.t += 61 * 60_000;
+    const after = await w.call("delete_entity", { name: "acme", idempotency_key: "delete-entity-acme" });
+    expect(meta(after)).toMatchObject({ replayed: false, status: "ok" });
+    expect(w.upstream.count("delete_entity")).toBe(2);
+    expect(w.core.store.get(String(meta(first)["id"]))?.holdsKey).toBe(false);
+    // The new write holds the key now.
+    expect(meta(await w.call("delete_entity", { name: "acme", idempotency_key: "delete-entity-acme" }))).toMatchObject({ replayed: true, replayOf: meta(after)["id"] });
+  });
+  it("after the window the key also takes other arguments", async () => {
+    const w = makeWorld([policy("post", { keyWindowMs: 60_000 })]);
+    await w.call("post", { body: "a", idempotency_key: "k" });
+    expect((await w.call("post", { body: "b", idempotency_key: "k" })).isError).toBe(true);
+    w.clock.t += 60_000;
+    expect(meta(await w.call("post", { body: "b", idempotency_key: "k" }))).toMatchObject({ replayed: false, status: "ok" });
+  });
+  it("keyWindow forever never lets go, and the note says so", async () => {
+    const w = makeWorld([policy("post", { keyWindowMs: null })]);
+    await w.call("post", { body: "a", idempotency_key: "k" });
+    w.clock.t += 20 * 86_400_000;
+    const r = await w.call("post", { body: "a", idempotency_key: "k" });
+    expect(meta(r)["replayed"]).toBe(true);
+    expect(text(r)).toContain("A key is remembered with no time limit here.");
+  });
+  it("a declared unique key does not expire", async () => {
+    const w = makeWorld([policy("create_invoice", { unique: ["order_id"], keyWindowMs: 60_000, dedupeWindowMs: 60_000 })]);
+    await w.call("create_invoice", { order_id: "O-1" });
+    w.clock.t += 20 * 86_400_000;
+    const r = await w.call("create_invoice", { order_id: "O-1", idempotency_key: "new" });
+    expect(meta(r)["replayed"]).toBe(true);
+    expect(text(r)).toContain("Nothing was sent: this is the stored result of write");
+    expect(text(r)).toContain('create_invoice runs once per order_id "O-1". A new idempotency_key does not change that.');
+    expect(w.upstream.count("create_invoice")).toBe(1);
+  });
+  it("the preview names the window and sees an expired key as free", async () => {
+    const w = makeWorld([policy("post")]);
+    await w.call("post", { body: "a", idempotency_key: "k" });
+    const dry = await w.call("post", { body: "a", idempotency_key: "k", dry_run: true });
+    expect(text(dry)).toContain('Key: the idempotency_key "k" from the call. It is remembered for 24 hours. After that the same key is a new call.');
+    expect(text(dry)).not.toContain("no expiry");
+    expect(meta(dry)["realCallWould"]).toBe("replay");
+    w.clock.t += 24 * 3_600_000;
+    expect(meta(await w.call("post", { body: "a", idempotency_key: "k", dry_run: true }))["realCallWould"]).toBe("send");
+  });
+});
+
 describe("the automatic key", () => {
   it("replays an identical call inside the window and sends it again after", async () => {
     const w = makeWorld([policy("post", { dedupeWindowMs: 60_000 })]);
@@ -436,7 +518,8 @@ describe("the automatic key", () => {
     w.clock.t += 59_000;
     const inside = await w.call("post", { body: "hi" });
     expect(meta(inside)["replayed"]).toBe(true);
-    expect(text(inside)).toContain("inside the 60 seconds window");
+    expect(text(inside)).toContain(`Nothing was sent: this is the stored result of an identical call made 59 seconds ago (write ${String(meta(inside)["id"])}).`);
+    expect(text(inside)).toContain("An identical call inside 60 seconds is answered from the log. To send it again on purpose, pass a new idempotency_key.");
     w.clock.t += 2_000;
     const after = await w.call("post", { body: "hi" });
     expect(meta(after)["replayed"]).toBe(false);

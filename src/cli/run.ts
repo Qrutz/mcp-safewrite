@@ -167,7 +167,7 @@ export function undoWords(undo: UndoConfig | undefined): string {
 export function repeatWords(p: ToolPolicy, keyArg: boolean): string {
   const parts: string[] = [];
   if (p.unique?.length) parts.push(`once per ${p.unique.join(" + ")}`);
-  if (keyArg) parts.push("idempotency_key");
+  if (keyArg) parts.push(p.keyWindowMs === null ? "idempotency_key" : `idempotency_key (remembered ${durationWords(p.keyWindowMs)})`);
   if (p.dedupeWindowMs > 0) parts.push(`the same call within ${durationWords(p.dedupeWindowMs)}`);
   else if (!p.unique?.length) parts.push(p.kindSource === "default" ? "no identical-call rule (the name looks like a read)" : "no identical-call rule");
   return parts.join(", or ");
@@ -196,6 +196,10 @@ export function formatCheck(registry: PolicyRegistry, upstream: UpstreamManager)
     const pm = registry.presetFor(name);
     if (pm) lines.push(`  Preset: ${pm.preset.name} (${pm.detail}). Tested against: ${pm.preset.testedAgainst.replace(/\.\s*$/, "")}.`);
     else lines.push(sc.preset === false ? "  Preset: off." : "  Preset: none matched.");
+    const absent = registry.presetMissingTools(name);
+    if (pm && absent.length > 0) {
+      lines.push(`  The preset also has settings for ${absent.length === 1 ? "a tool" : "tools"} this server version does not have: ${absent.join(", ")}. That is normal across versions.`);
+    }
     if (sc.inject === false) lines.push("  Injection is off: write tools get no idempotency_key or dry_run argument.");
     const tools = registry.exposedTools().filter((e) => e.server === name);
     if (tools.length === 0) lines.push("  No tools.");

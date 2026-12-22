@@ -22,7 +22,7 @@ describeE2E("HTTP upstream", () => {
     const a = await proxy.call("create_invoice", invoiceArgs("O-12001"));
     expect(a.isError, textOf(a)).toBeFalsy();
     const b = await proxy.call("create_invoice", invoiceArgs("O-12001"));
-    expect(textOf(b).toLowerCase()).toContain("replay");
+    expect(textOf(b)).toContain("stored result");
     expect(sb.hitCount("create_invoice")).toBe(1);
     // The key value is not written to the config or the state.
     expect(sb.stateBytes().includes(Buffer.from("k-test-123"))).toBe(false);

@@ -24,18 +24,6 @@ export const AGENT_INSTRUCTIONS = [
 
 type Obj = Record<string, unknown>;
 
-/**
- * A tool with an outputSchema must answer with structuredContent unless the
- * answer is an error; clients on 2026-07-28 reject anything else. The proxy's
- * own answers (a dry run, a write that waits for approval) have no structured
- * content, and nothing upstream ran to produce it. Such an answer is marked
- * isError: the tool's output was not produced. The text says why.
- */
-export function fitOutputSchema(result: ToolResult, outputSchema: Obj | undefined): ToolResult {
-  if (!outputSchema || result.isError || result.structuredContent !== undefined) return result;
-  return { ...result, isError: true };
-}
-
 /** What the proxy server needs from the upstream side for resources and prompts. */
 export interface PassThrough {
   listResources(): Promise<Obj[]>;
@@ -179,7 +167,9 @@ export class ProxyServer {
             .catch(() => {});
         };
       }
-      const result = fitOutputSchema(await this.callTool(params.name, params.arguments ?? {}, opts), this.outputSchemaOf(params.name));
+      // Write tools are listed without an output schema, so a dry run or a pending approval
+      // is an ordinary answer. A read keeps its schema and its result as the upstream made them.
+      const result = await this.callTool(params.name, params.arguments ?? {}, opts);
       return server.projectCallToolResult(result as never, this.outputSchemaOf(params.name)) as never;
     });
     server.setRequestHandler("resources/list", async () => {

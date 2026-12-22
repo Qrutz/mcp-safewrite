@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { classifyTool, globMatch, isReadLookingName, resolveTool, splitWords, missingToolWarnings } from "../../../src/config/classify.js";
+import { classifyTool, globMatch, isReadLookingName, resolveTool, splitWords, missingToolWarnings, presetMissingTools } from "../../../src/config/classify.js";
+import { PolicyRegistry } from "../../../src/config/registry.js";
+import { formatCheck } from "../../../src/cli/run.js";
 import { DEFAULTS, type Preset, type ServerConfig } from "../../../src/types.js";
 
 const preset: Preset = {
@@ -118,6 +120,14 @@ describe("policy merge order: defaults, preset tool entry, server, tool", () => 
     expect(resolveTool({ serverName: "s", server, tool: t("quick") }).policy.approve).toBe(false);
   });
 
+  it("keyWindow: 24 hours by default, then top level, preset, server, tool; forever is null", () => {
+    expect(resolveTool({ serverName: "s", server: {}, tool: t("make") }).policy.keyWindowMs).toBe(24 * 3_600_000);
+    expect(resolveTool({ serverName: "s", server: {}, tool: t("make"), config: { keyWindow: "1h" } }).policy.keyWindowMs).toBe(3_600_000);
+    expect(resolveTool({ serverName: "s", server: { keyWindow: "forever" }, tool: t("make"), config: { keyWindow: "1h" } }).policy.keyWindowMs).toBeNull();
+    const server: ServerConfig = { keyWindow: "forever", tools: { make: { keyWindow: "2d" } } };
+    expect(resolveTool({ serverName: "s", server, tool: t("make"), config: { keyWindow: "1h" } }).policy.keyWindowMs).toBe(2 * 86_400_000);
+  });
+
   it("the top-level dedupeWindow is the default before the preset", () => {
     expect(resolveTool({ serverName: "s", server: {}, tool: t("make"), config: { dedupeWindow: 0 } }).policy.dedupeWindowMs).toBe(0);
   });
@@ -142,7 +152,9 @@ describe("policy merge order: defaults, preset tool entry, server, tool", () => 
   it("warns about config and preset entries for tools the server does not have", () => {
     const w = missingToolWarnings("b", { tools: { gone: {}, make: { undo: { tool: "unmake" } } } }, preset, new Set(["make", "create_invoice"]));
     expect(w).toContain('Server "b": the config has settings for tool "gone", but the server has no tool by that name.');
-    expect(w).toContain('Server "b": the billing preset has settings for tool "void_invoice", but this server has no tool by that name.');
+    // A preset written for another server version is normal. It is not a warning.
+    expect(w.join("\n")).not.toContain("preset");
+    expect(presetMissingTools({ tools: { gone: {} } }, preset, new Set(["make", "create_invoice"]))).toEqual(["void_invoice"]);
     expect(w).toContain('Server "b", tool "make": "undo" names the tool "unmake", which this server does not have.');
   });
 });
@@ -153,5 +165,36 @@ describe("globs", () => {
     expect(globMatch("get_*", "forget_user")).toBe(false);
     expect(globMatch("a?c", "abc")).toBe(true);
     expect(globMatch("a.c", "abc")).toBe(false);
+  });
+});
+
+describe("a preset written for another server version", () => {
+  const billing: Preset = {
+    name: "billing",
+    title: "Billing",
+    match: { serverInfoNames: ["billing"] },
+    testedAgainst: "a test",
+    toolListSource: "v1",
+    tools: { create_invoice: { unique: ["order_id"] }, void_invoice: {}, refund_invoice: {} },
+  };
+  const tool = (name: string) => ({ name, inputSchema: { type: "object", properties: { order_id: { type: "string" } } } });
+
+  it("prints nothing for preset tools the server does not have, and check shows them in one line", () => {
+    const logs: string[] = [];
+    const registry = new PolicyRegistry({ servers: { b: { command: "x", preset: "billing" } } }, { presets: [billing], log: (l) => logs.push(l) });
+    registry.setTools("b", [tool("create_invoice")], "billing");
+    expect(logs).toEqual([]);
+    expect(registry.presetMissingTools("b")).toEqual(["void_invoice", "refund_invoice"]);
+    const upstream = { get: () => ({ serverInfo: { name: "billing", version: "2" }, era: "modern" }) } as unknown as Parameters<typeof formatCheck>[1];
+    const report = formatCheck(registry, upstream);
+    const lines = report.split("\n").filter((l) => l.includes("does not have"));
+    expect(lines).toEqual(["  The preset also has settings for tools this server version does not have: void_invoice, refund_invoice. That is normal across versions."]);
+  });
+
+  it("a user config that names a missing tool still warns", () => {
+    const logs: string[] = [];
+    const registry = new PolicyRegistry({ servers: { b: { command: "x", preset: "billing", tools: { gone: { approve: true } } } } }, { presets: [billing], log: (l) => logs.push(l) });
+    registry.setTools("b", [tool("create_invoice")], "billing");
+    expect(logs).toEqual(['Server "b": the config has settings for tool "gone", but the server has no tool by that name.']);
   });
 });
