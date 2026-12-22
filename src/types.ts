@@ -173,6 +173,10 @@ export interface PolicySource {
   servers(): string[];
   /** Why a server is not available, when it is not. */
   serverProblem(server: string): string | undefined;
+  /** The tool name the agent sees (unchanged unless two servers collide) to the upstream server and tool. */
+  resolveExposedName(name: string): { server: string; tool: string } | undefined;
+  /** The name the agent sees for an upstream tool. Falls back to the upstream name when the tool is gone. */
+  exposedName(server: string, tool: string): string;
 }
 
 // ---------------------------------------------------------------------------
