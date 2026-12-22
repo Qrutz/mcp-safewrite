@@ -1,11 +1,13 @@
-import type { Core, CoreOptions, Store } from "../types.js";
+import type { Store } from "../types.js";
+import { SqliteStore } from "./store.js";
 
-/** Builds the write pipeline on the SQLite file in `opts.stateDir`. */
-export function createCore(_opts: CoreOptions): Core {
-  throw new Error("mcp-safewrite core is not built yet.");
-}
+export { createCore, type CoreInternal } from "./pipeline.js";
+export { SqliteStore, type WriteRow } from "./store.js";
 
-/** Opens the log without a running proxy. Used by the CLI and the local page. */
-export function openStore(_stateDir: string): Store {
-  throw new Error("mcp-safewrite store is not built yet.");
+/**
+ * Opens the log without a running proxy. Used by the CLI and the local page.
+ * Retention follows what the last proxy wrote to the file (30 days when none did).
+ */
+export function openStore(stateDir: string): Store {
+  return new SqliteStore(stateDir);
 }
