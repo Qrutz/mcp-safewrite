@@ -33,6 +33,17 @@ import { tmpdir } from "node:os";
 import { randomBytes } from "node:crypto";
 import { ProtocolError } from "@modelcontextprotocol/server";
 
+// STUB_PIDS: when set, each stub process appends its pid, so a test can kill
+// every stub it caused to start, even after the proxy that started them died.
+if (process.env.STUB_PIDS) {
+  try {
+    mkdirSync(dirname(process.env.STUB_PIDS), { recursive: true });
+    appendFileSync(process.env.STUB_PIDS, `${process.pid}\n`);
+  } catch {
+    // best effort
+  }
+}
+
 export function stateFile(defaultName) {
   return process.env.STUB_STATE || join(tmpdir(), `mcp-safewrite-stub-${defaultName}-${process.pid}.json`);
 }
