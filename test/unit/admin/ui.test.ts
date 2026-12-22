@@ -128,6 +128,35 @@ describe("the approval page", () => {
     expect(JSON.parse(again.body).message).toBe("w_pend0001 is approved, not waiting for approval.");
   });
 
+  it("releases the key of a finished write, recorded as the web page, and offers the button only where it can work", async () => {
+    store.add({ id: "w_held0001", status: "ok", key: "k", keySource: "unique", keyLabel: 'week "W1"', holdsKey: true });
+    const page = await raw(ui.port, { path: `/?token=${ui.token}` });
+    expect(page.body).toContain('data-act="release" data-id="w_held0001"');
+    // Not for a write without a key, and not for rows that have their own buttons.
+    expect(page.body).not.toContain('data-act="release" data-id="w_done0001"');
+    expect(page.body).not.toContain('data-act="release" data-id="w_lost0001"');
+    expect(page.body).not.toContain('data-act="release" data-id="w_pend0001"');
+
+    const r = await post("/api/release", { id: "w_held0001" });
+    expect(r.status).toBe(200);
+    expect(JSON.parse(r.body).message).toContain("Released w_held0001. It no longer holds its key.");
+    expect(store.get("w_held0001")).toMatchObject({ status: "ok", holdsKey: false });
+    expect(store.get("w_held0001")!.detail).toContain("Key released by web page");
+
+    const again = await post("/api/release", { id: "w_held0001" });
+    expect(again.status).toBe(409);
+    expect(JSON.parse(again.body).message).toContain("holds no key");
+    expect((await post("/api/release", { id: "w_pend0001" })).status).toBe(409);
+  });
+
+  it("after approve, says whether a proxy is watching", async () => {
+    const quiet = JSON.parse((await post("/api/approve", { id: "w_pend0001" })).body).message as string;
+    expect(quiet).toContain("No running proxy is watching this request, so nothing is sent yet.");
+    store.watched.add("w_pend0002");
+    const live = JSON.parse((await post("/api/approve", { id: "w_pend0002" })).body).message as string;
+    expect(live).toBe("Approved w_pend0002. The proxy that asked is running and sends the call within a moment.");
+  });
+
   it("resolves an unknown write", async () => {
     const r = await post("/api/resolve", { id: "w_lost0001", outcome: "did_not_happen" });
     expect(r.status).toBe(200);

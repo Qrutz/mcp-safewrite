@@ -100,6 +100,20 @@ export class FakeStore implements Store {
     r.detail = `Resolved by ${by}.`;
     return structuredClone(r);
   }
+  /** Ids of rows whose proxy is alive. */
+  watched = new Set<string>();
+  isWatched(id: string): boolean {
+    return this.watched.has(id);
+  }
+  release(id: string, by: string): WriteRecord | { refused: string } {
+    const r = this.rows.get(id);
+    if (!r) return { refused: `No write has the id ${id}.` };
+    if (r.status === "pending") return { refused: `Write ${id} waits for approval. Run: mcp-safewrite reject ${id}. Nothing was changed.` };
+    if (r.status !== "ok" || !r.holdsKey) return { refused: `Write ${id} holds no key. Nothing was changed.` };
+    r.holdsKey = false;
+    r.detail = `Key released by ${by} at ${new Date(this.clock()).toISOString()}.`;
+    return structuredClone(r);
+  }
   sweep(now = this.clock()): void {
     this.sweeps++;
     for (const r of this.rows.values()) {

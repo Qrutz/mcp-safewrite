@@ -239,3 +239,20 @@ export const RESOLVE_EXPLAINED = {
   did_not_happen:
     "Marking it as not happened: the write becomes failed and its key is freed, so the next retry is sent to the server again.",
 } as const;
+
+/**
+ * What a person is told after approving. A live proxy that watches the row sends the
+ * call at once. When none does, nothing is sent until something asks, and the sentence
+ * says what that is. `flag` is ` --state DIR` or empty.
+ */
+export function approvedWords(r: WriteRecord, watched: boolean, now: number, flag = ""): string {
+  const isUndo = r.kind === "undo" && r.undoes;
+  if (watched) return `Approved ${r.id}. The proxy that asked is running and sends the ${isUndo ? "undo" : "call"} within a moment.`;
+  const a = r.approval;
+  const deadline = a.decidedAt !== null && a.expiresAt !== null ? a.decidedAt + Math.max(0, a.expiresAt - r.createdAt) : null;
+  const lapse = deadline !== null && deadline > now ? ` If nothing sends it within ${durationInWords(deadline - now)}, the approval expires.` : "";
+  const how = isUndo
+    ? `It is sent when the undo is asked for again: run the same "mcp-safewrite undo ${r.undoes}${flag} ..." command again, or the agent calls undo_write with id "${r.undoes}".`
+    : `It is sent when the agent calls approval_status with id "${r.id}" or makes the same call again.`;
+  return `Approved ${r.id}. No running proxy is watching this request, so nothing is sent yet. ${how}${lapse}`;
+}

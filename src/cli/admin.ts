@@ -1,18 +1,23 @@
 /**
- * Admin commands: pending, approve, reject, log, resolve, ui.
+ * Admin commands: pending, approve, reject, release, log, resolve, ui.
  * They work on the SQLite file directly. No running proxy is needed.
  * Output for people goes to stdout, errors to stderr.
  */
 
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { createInterface } from "node:readline";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { resolveStateDir } from "../config/state.js";
 import { openStore } from "../core/index.js";
+import { DB_FILE } from "../core/db.js";
+import { stateFlagFor } from "../core/pipeline.js";
 import type { Store, WriteFilter, WriteRecord, WriteStatus } from "../types.js";
 import {
   RESOLVE_EXPLAINED,
   WRITE_STATUSES,
   ageInWords,
+  approvedWords,
   formatRecord,
   jsonForTerminal,
   listCells,
@@ -23,7 +28,7 @@ import {
   timeLeftInWords,
 } from "./format.js";
 
-export const ADMIN_COMMANDS = ["pending", "approve", "reject", "log", "resolve", "ui"] as const;
+export const ADMIN_COMMANDS = ["pending", "approve", "reject", "release", "log", "resolve", "ui"] as const;
 export type AdminCommand = (typeof ADMIN_COMMANDS)[number];
 
 /** Who a decision made in a terminal is recorded as. No user names on disk. */
@@ -41,6 +46,8 @@ export interface AdminIO {
   /** Asks a question and reads one line from stdin. */
   readLine(question: string): Promise<string>;
   openStore(stateDir: string): Store | Promise<Store>;
+  /** Whether a log file is in this state directory. A command that only reads does not create one. */
+  logExists(stateDir: string): boolean;
   now(): number;
   /** Resolves when the ui command should stop. Default: Ctrl-C or SIGTERM. */
   untilStopped(): Promise<void>;
@@ -67,6 +74,7 @@ function defaultIO(): AdminIO {
         });
       }),
     openStore: loadStore,
+    logExists: (stateDir) => existsSync(join(stateDir, DB_FILE)),
     now: () => Date.now(),
     untilStopped: () =>
       new Promise((resolve) => {
@@ -101,10 +109,68 @@ const USAGE: Record<AdminCommand, string> = {
   pending: "mcp-safewrite pending [--state DIR] [--json]",
   approve: "mcp-safewrite approve <id> [--state DIR] [--yes] [--force]",
   reject: 'mcp-safewrite reject <id> [--reason "..."] [--state DIR] [--force]',
+  release: "mcp-safewrite release <id> [--state DIR] [--force]",
   log: "mcp-safewrite log [<id>] [--state DIR] [--limit N] [--server S] [--tool T] [--status X] [--json]",
   resolve: "mcp-safewrite resolve <id> happened|not-happened [--state DIR]",
-  ui: "mcp-safewrite ui [--state DIR] [--port N] [--no-open]",
+  ui: "mcp-safewrite ui [--state DIR] [--port N]",
 };
+
+export const STATE_HELP = "  --state DIR    where the log lives (default: ~/.mcp-safewrite, or MCP_SAFEWRITE_HOME)";
+export const TERMINAL_RULE =
+  "approve, reject and release are for a person: they refuse to run without a terminal. --force lets a script that a person started run them.";
+
+/** What each command does and its flags, for `<command> --help`. */
+const ABOUT: Record<AdminCommand, { what: string; flags: string[]; person?: boolean }> = {
+  pending: { what: "Lists the calls that wait for a person to approve them.", flags: ["  --json         print the rows as JSON"] },
+  approve: {
+    what: "Approves one waiting call. It shows the call and asks before it approves.",
+    flags: ["  --yes, -y      do not ask", "  --force        run without a terminal, and do not ask"],
+    person: true,
+  },
+  reject: {
+    what: "Rejects one waiting call. Nothing is sent and the agent is told.",
+    flags: ['  --reason TEXT  why, shown to the agent', "  --force        run without a terminal"],
+    person: true,
+  },
+  release: {
+    what:
+      "Frees the key of one finished write, so the same call can be sent again. The write stays in the log as done. " +
+      "This is the way out for a unique rule on a tool that has no undo.",
+    flags: ["  --force        run without a terminal"],
+    person: true,
+  },
+  log: {
+    what: "Lists recent writes, newest first. With an id: shows that write in full.",
+    flags: [
+      "  --limit, -n N  how many rows (default 30)",
+      "  --server S     only this server",
+      "  --tool T       only this tool",
+      `  --status X     only these statuses, comma separated: ${WRITE_STATUSES.join(", ")}`,
+      "  --json         print the rows as JSON",
+    ],
+  },
+  resolve: {
+    what: "Settles a write whose answer was lost (status unknown), after you checked whether it happened.",
+    flags: [],
+  },
+  ui: {
+    what: "Serves the local page for approving, rejecting, settling and releasing. It prints the address and does not open a browser.",
+    flags: ["  --port N       the port to listen on (default 4477, or a free one when that is taken)"],
+  },
+};
+
+/** The text of `mcp-safewrite <command> --help`. */
+export function adminHelp(cmd: AdminCommand): string {
+  const a = ABOUT[cmd];
+  const lines = [`Usage: ${USAGE[cmd]}`, "", a.what, "", ...a.flags, STATE_HELP, "  --help, -h     this text"];
+  if (a.person) lines.push("", TERMINAL_RULE.replace(/^approve, reject and release are/, `${cmd} is`).replace("they refuse", "it refuses").replace("run them", "run it"));
+  return lines.join("\n");
+}
+
+/** The usage line of every admin command, for the main help. */
+export function adminUsage(cmd: AdminCommand): string {
+  return USAGE[cmd];
+}
 
 type Options = NonNullable<ParseArgsConfig["options"]>;
 
@@ -114,6 +180,7 @@ const OPTIONS: Record<AdminCommand, Options> = {
   pending: { ...STATE, json: { type: "boolean" } },
   approve: { ...STATE, yes: { type: "boolean", short: "y" }, force: { type: "boolean" } },
   reject: { ...STATE, reason: { type: "string" }, yes: { type: "boolean", short: "y" }, force: { type: "boolean" } },
+  release: { ...STATE, force: { type: "boolean" } },
   log: {
     ...STATE,
     limit: { type: "string", short: "n" },
@@ -184,26 +251,45 @@ export async function runAdmin(command: string, argv: string[], io: Partial<Admi
   try {
     const args = parseAdminArgs(cmd, argv);
     if (args.values["help"]) {
-      env.out(`Usage: ${USAGE[cmd]}`);
+      env.out(adminHelp(cmd));
       return 0;
     }
     // The terminal check comes before the store is opened: nothing is read or written without it.
-    if ((cmd === "approve" || cmd === "reject") && !env.stdinIsTTY && !args.values["force"]) {
+    if ((cmd === "approve" || cmd === "reject" || cmd === "release") && !env.stdinIsTTY && !args.values["force"]) {
+      const doing = cmd === "approve" ? "approving a call" : cmd === "reject" ? "rejecting a call" : "releasing a key";
       env.err(
-        `Refused: ${cmd === "approve" ? "approving" : "rejecting"} a call is for a person, and this command is not running in a terminal. ` +
+        `Refused: ${doing} is for a person, and this command is not running in a terminal. ` +
           "Run it in a terminal, or pass --force if a person really is behind this script.",
       );
       return 1;
     }
     const stateDir = resolveStateDir({ flag: args.values["state"] as string | undefined });
+    // Commands printed for the person carry --state when they gave it, so they reach the same log.
+    const flag = typeof args.values["state"] === "string" ? stateFlagFor(stateDir) : "";
     if (cmd === "ui") return await runUi(args, stateDir, env);
+    if (!env.logExists(stateDir)) {
+      // Nothing was ever logged here. Looking must not create the directory or the file.
+      if (cmd === "pending" || cmd === "log") {
+        if (args.values["json"]) {
+          env.out("[]");
+          env.err(`No log at ${stateDir} yet.`);
+        } else {
+          env.out(`No log at ${stateDir} yet.`);
+        }
+        return 0;
+      }
+      env.err(`No log at ${stateDir} yet, so there is no write to ${cmd}. The log is made when the proxy first runs. If it lives somewhere else, pass --state DIR.`);
+      return 1;
+    }
     store = await env.openStore(stateDir);
     switch (cmd) {
       case "pending":
-        return cmdPending(store, args, env);
+        return cmdPending(store, args, env, flag);
       case "approve":
       case "reject":
-        return await cmdDecide(cmd, store, args, env);
+        return await cmdDecide(cmd, store, args, env, flag);
+      case "release":
+        return cmdRelease(store, args, env, flag);
       case "log":
         return cmdLog(store, args, env);
       case "resolve":
@@ -225,7 +311,7 @@ export async function runAdmin(command: string, argv: string[], io: Partial<Admi
   }
 }
 
-function cmdPending(store: Store, args: ParsedArgs, env: AdminIO): number {
+function cmdPending(store: Store, args: ParsedArgs, env: AdminIO, flag: string): number {
   if (args.positionals.length > 0) throw new AdminError(`pending takes no id.\nUsage: ${USAGE.pending}`, 2);
   store.sweep(env.now());
   const now = env.now();
@@ -255,7 +341,7 @@ function cmdPending(store: Store, args: ParsedArgs, env: AdminIO): number {
   env.out(style.dim(lines[0]!));
   for (const l of lines.slice(1)) env.out(l);
   env.out("");
-  env.out(`${rows.length} waiting. Approve with "mcp-safewrite approve <id>", reject with "mcp-safewrite reject <id> --reason ...".`);
+  env.out(`${rows.length} waiting. Approve with "mcp-safewrite approve <id>${flag}", reject with "mcp-safewrite reject <id> --reason ...${flag}".`);
   return 0;
 }
 
@@ -266,7 +352,7 @@ function widthOf(rows: string[][]): number {
   return widths.reduce((a, b) => a + b + 2, 0);
 }
 
-async function cmdDecide(cmd: "approve" | "reject", store: Store, args: ParsedArgs, env: AdminIO): Promise<number> {
+async function cmdDecide(cmd: "approve" | "reject", store: Store, args: ParsedArgs, env: AdminIO, flag: string): Promise<number> {
   if (args.positionals.length !== 1) throw new AdminError(`Give exactly one id.\nUsage: ${USAGE[cmd]}`, 2);
   store.sweep(env.now());
   const rec = findWrite(store, args.positionals[0]!);
@@ -298,10 +384,36 @@ async function cmdDecide(cmd: "approve" | "reject", store: Store, args: ParsedAr
     return 1;
   }
   if (cmd === "approve") {
-    env.out(`Approved ${res.id}. The proxy sends the call the next time it checks, or when the agent asks again.`);
+    env.out(approvedWords(res, store.isWatched(res.id), env.now(), flag));
   } else {
     env.out(`Rejected ${res.id}. Nothing was sent. The agent is told${reason ? " the reason" : " it was rejected"}.`);
   }
+  return 0;
+}
+
+/** Adds the --state flag to the admin commands a sentence from the store names. */
+function withStateFlag(text: string, flag: string): string {
+  if (flag === "") return text;
+  return text.replace(/mcp-safewrite (?:reject|approve|release|resolve) w_[A-Za-z0-9_-]+(?: (?:happened|not-happened))?/g, (m) => `${m}${flag}`);
+}
+
+function cmdRelease(store: Store, args: ParsedArgs, env: AdminIO, flag: string): number {
+  if (args.positionals.length !== 1) throw new AdminError(`Give exactly one id.\nUsage: ${USAGE.release}`, 2);
+  store.sweep(env.now());
+  const rec = findWrite(store, args.positionals[0]!);
+  env.out(formatRecord(rec, env.now(), makeStyle(env.stdoutIsTTY)));
+  env.out("");
+  const res = store.release(rec.id, TERMINAL_DECIDER);
+  if (isRefusal(res)) {
+    env.err(withStateFlag(res.refused, flag));
+    return 1;
+  }
+  const label = res.keyLabel ? stripControl(res.keyLabel) : "its key";
+  const again =
+    res.keySource === "unique"
+      ? `${stripControl(res.tool)} can run again for ${label}.`
+      : "The same call is sent again the next time it is made.";
+  env.out(`Released ${res.id}. It no longer holds ${res.keyLabel ? `the key ${label}` : "its key"}. The write stays in the log as done. ${again}`);
   return 0;
 }
 

@@ -13,6 +13,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import type { Store, WriteRecord } from "../types.js";
+import { approvedWords } from "../cli/format.js";
 import { renderLog, renderPage, renderPending, renderUnknown, type PageState, type Section } from "./page.js";
 
 export const DEFAULT_UI_PORT = 4477;
@@ -186,11 +187,14 @@ export async function startUi(o: UiOptions): Promise<UiHandle> {
     let done: (r: WriteRecord) => string;
     if (path === "/api/approve") {
       out = o.store.approve(id, WEB_DECIDER);
-      done = (r) => `Approved ${r.id}. The proxy sends the call the next time it checks.`;
+      done = (r) => approvedWords(r, o.store.isWatched(r.id), now());
     } else if (path === "/api/reject") {
       const raw = typeof body["reason"] === "string" ? body["reason"].trim().slice(0, 500) : "";
       out = o.store.reject(id, WEB_DECIDER, raw === "" ? undefined : raw);
       done = (r) => `Rejected ${r.id}. Nothing was sent.`;
+    } else if (path === "/api/release") {
+      out = o.store.release(id, WEB_DECIDER);
+      done = (r) => `Released ${r.id}. It no longer holds its key. The write stays in the log as done, and the same call can be sent again.`;
     } else if (path === "/api/resolve") {
       const outcome = body["outcome"];
       if (outcome !== "happened" && outcome !== "did_not_happen") {

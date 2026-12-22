@@ -223,11 +223,30 @@ export function formatCheck(registry: PolicyRegistry, upstream: UpstreamManager)
   return lines.join("\n");
 }
 
+export const CHECK_USAGE = "mcp-safewrite check (--config FILE | [--name NAME] [--preset NAME] -- <server command>)";
+
+export const CHECK_HELP = `Usage: ${CHECK_USAGE}
+
+Connects to the servers, prints what the proxy decided for every tool (read or
+write, and for a write: repeat rule, undo, approval, lookup, dry run), then exits.
+Nothing is called and nothing is logged. Exit code 1 when a server did not connect.
+
+  --config, -c FILE  the config to check
+  --name NAME        with a command after --: the server name
+  --preset NAME      with a command after --: a shipped preset, or "none"
+  --help, -h         this text
+`;
+
 export async function runCheck(argv: string[]): Promise<number> {
+  const sep = argv.indexOf("--");
+  if ((sep === -1 ? argv : argv.slice(0, sep)).some((a) => a === "--help" || a === "-h")) {
+    process.stdout.write(CHECK_HELP);
+    return 0;
+  }
   let setup: ReturnType<typeof loadFromArgs>;
   try {
     const a = parseArgs(argv, ["--config", "-c", "--name", "--preset", "--state"]);
-    if (a.positionals.length > 0) throw new UsageError(`Unexpected word "${a.positionals[0]}". Usage: mcp-safewrite check (--config FILE | -- <command...>)`);
+    if (a.positionals.length > 0) throw new UsageError(`Unexpected word "${a.positionals[0]}". Usage: ${CHECK_USAGE}`);
     setup = loadFromArgs(a);
   } catch (err) {
     return reportError(err);

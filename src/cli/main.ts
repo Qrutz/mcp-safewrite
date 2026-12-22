@@ -10,8 +10,8 @@ const HELP = `mcp-safewrite ${packageVersion()}
 An MCP proxy that makes agent writes safe to repeat, previewable and undoable.
 
 Run the proxy (your MCP client starts this):
-  mcp-safewrite --config FILE
-  mcp-safewrite [--name NAME] [--preset NAME] -- <command> [args...]
+  mcp-safewrite --config FILE [--state DIR]
+  mcp-safewrite [--name NAME] [--preset NAME] [--state DIR] -- <server command>
 
   --config, -c FILE   JSON config with a "servers" section (comments allowed)
   --name NAME         name of the wrapped server (default: from the command)
@@ -19,19 +19,27 @@ Run the proxy (your MCP client starts this):
   --state DIR         where the log lives (default: ~/.mcp-safewrite, or MCP_SAFEWRITE_HOME)
 
 See what the proxy decided for each tool, then exit:
-  mcp-safewrite check (--config FILE | -- <command...>)
+  mcp-safewrite check (--config FILE | -- <server command>)
 
-Undo a write:
-  mcp-safewrite undo <write id> [--dry-run] (--config FILE | -- <command...>)
+Undo a write (connects to the server; waits if the undo needs approval):
+  mcp-safewrite undo <id> [--dry-run] [--state DIR] (--config FILE | -- <server command>)
 
-Work with the log (no running proxy needed):
-  mcp-safewrite pending                 writes waiting for approval
-  mcp-safewrite approve <id>            send a waiting write
-  mcp-safewrite reject <id> --reason "..."
-  mcp-safewrite log                     recent writes
-  mcp-safewrite resolve <id> happened|not-happened
-  mcp-safewrite ui                      local approval page
+Work with the log (no running proxy needed; each takes --state DIR):
+  mcp-safewrite pending [--json]                    calls waiting for approval
+  mcp-safewrite approve <id> [--yes] [--force]      let a waiting call be sent
+  mcp-safewrite reject <id> [--reason TEXT] [--force]
+                                                    refuse a waiting call
+  mcp-safewrite release <id> [--force]              free the key of a finished write,
+                                                    so the same call can be sent again
+  mcp-safewrite log [<id>] [--limit N] [--server S] [--tool T] [--status X] [--json]
+                                                    recent writes, or one write in full
+  mcp-safewrite resolve <id> happened|not-happened  settle a write whose answer was lost
+  mcp-safewrite ui [--port N]                       local page for the same actions
 
+  approve, reject and release are for a person: they refuse to run without a
+  terminal. --force lets a script that a person started run them.
+
+  <command> --help    the flags of one command
   --help, -h          this text
   --version           the version
 
@@ -39,7 +47,7 @@ Example, wrapping a server you already run:
   mcp-safewrite -- npx -y @modelcontextprotocol/server-memory
 `;
 
-const ADMIN = ["pending", "approve", "reject", "log", "resolve", "ui"];
+const ADMIN = ["pending", "approve", "reject", "release", "log", "resolve", "ui"];
 
 export async function main(argv: string[]): Promise<number> {
   const first = argv[0];

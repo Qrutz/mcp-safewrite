@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { AdminError, findWrite, formatLogList, parseAdminArgs, parseOutcome, runAdmin, type AdminIO } from "../../../src/cli/admin.js";
+import { ADMIN_COMMANDS, AdminError, adminHelp, findWrite, formatLogList, parseAdminArgs, parseOutcome, runAdmin, type AdminIO } from "../../../src/cli/admin.js";
+import { approvedWords } from "../../../src/cli/format.js";
 import { FakeStore } from "./fake-store.js";
 
 const NOW = 1_800_000_000_000;
@@ -19,6 +20,7 @@ function harness(store: FakeStore, io: Partial<AdminIO> = {}) {
       return "n";
     },
     openStore: () => store,
+    logExists: () => true,
     now: () => NOW,
     ...io,
   };
@@ -295,5 +297,153 @@ describe("resolve", () => {
   it("refuses a bad outcome", async () => {
     const h = harness(new FakeStore(() => NOW));
     expect(await h.run("resolve", ["w_x", "perhaps"])).toBe(2);
+  });
+});
+
+describe("what approve says about who sends the call", () => {
+  it("a live proxy is watching: it sends within a moment", async () => {
+    const store = new FakeStore(() => NOW);
+    store.pending("w_aaaa1111");
+    store.watched.add("w_aaaa1111");
+    const h = harness(store);
+    expect(await h.run("approve", ["aaaa", "--yes"])).toBe(0);
+    expect(h.out.at(-1)).toBe("Approved w_aaaa1111. The proxy that asked is running and sends the call within a moment.");
+  });
+
+  it("nothing is watching a call: says so, and what sends it", async () => {
+    const store = new FakeStore(() => NOW);
+    store.pending("w_aaaa1111");
+    const h = harness(store);
+    expect(await h.run("approve", ["aaaa", "--yes"])).toBe(0);
+    const said = h.out.at(-1)!;
+    expect(said).toContain("Approved w_aaaa1111. No running proxy is watching this request, so nothing is sent yet.");
+    expect(said).toContain('It is sent when the agent calls approval_status with id "w_aaaa1111" or makes the same call again.');
+    expect(said).toContain("If nothing sends it within 10m, the approval expires.");
+    expect(said).not.toContain("next time it checks");
+  });
+
+  it("nothing is watching an undo: the same undo command sends it", async () => {
+    const store = new FakeStore(() => NOW);
+    store.pending("w_undo0001", { kind: "undo", undoes: "w_orig0001", tool: "void_invoice" });
+    const h = harness(store);
+    expect(await h.run("approve", ["w_undo0001", "--yes", "--state", "/tmp/sw state"])).toBe(0);
+    const said = h.out.at(-1)!;
+    expect(said).toContain("No running proxy is watching this request, so nothing is sent yet.");
+    expect(said).toContain(`run the same "mcp-safewrite undo w_orig0001 --state '/tmp/sw state' ..." command again, or the agent calls undo_write with id "w_orig0001".`);
+    expect(said).not.toContain("approval_status");
+  });
+
+  it("the page uses the same words", () => {
+    const store = new FakeStore(() => NOW);
+    const r = store.pending("w_aaaa1111");
+    expect(approvedWords(r, true, NOW)).toContain("sends the call within a moment");
+    expect(approvedWords({ ...r, kind: "undo", undoes: "w_x" }, true, NOW)).toContain("sends the undo within a moment");
+  });
+});
+
+describe("release", () => {
+  const held = (store: FakeStore) =>
+    store.add({ id: "w_aaaa1111", status: "ok", tool: "send_report", key: "k1", keySource: "unique", keyLabel: 'week "W1"', holdsKey: true });
+
+  it("refuses without a terminal and leaves the row alone", async () => {
+    const store = new FakeStore(() => NOW);
+    held(store);
+    const h = harness(store, { stdinIsTTY: false });
+    expect(await h.run("release", ["aaaa"])).toBe(1);
+    expect(h.err.join("\n")).toMatch(/releasing a key is for a person.*Run it in a terminal, or pass --force/);
+    expect(store.get("w_aaaa1111")!.holdsKey).toBe(true);
+    expect(await h.run("release", ["aaaa", "--force"])).toBe(0);
+    expect(store.get("w_aaaa1111")!.holdsKey).toBe(false);
+  });
+
+  it("shows the write, frees its key, and records who and when", async () => {
+    const store = new FakeStore(() => NOW);
+    held(store);
+    const h = harness(store);
+    expect(await h.run("release", ["w_aaaa1111"])).toBe(0);
+    expect(h.text()).toContain("billing / send_report");
+    expect(h.out.at(-1)).toBe('Released w_aaaa1111. It no longer holds the key week "W1". The write stays in the log as done. send_report can run again for week "W1".');
+    const r = store.get("w_aaaa1111")!;
+    expect(r).toMatchObject({ status: "ok", holdsKey: false });
+    expect(r.detail).toContain("Key released by terminal at 2027-01-15T08:00:00.000Z");
+  });
+
+  it("prints the store's refusal, with --state on the command it names, and exits 1", async () => {
+    const store = new FakeStore(() => NOW);
+    store.pending("w_pppp1111");
+    store.add({ id: "w_free0001", status: "ok" });
+    const h = harness(store);
+    expect(await h.run("release", ["w_pppp1111", "--state", "/tmp/sw"])).toBe(1);
+    expect(h.err.at(-1)).toBe("Write w_pppp1111 waits for approval. Run: mcp-safewrite reject w_pppp1111 --state /tmp/sw. Nothing was changed.");
+    expect(await h.run("release", ["w_free0001"])).toBe(1);
+    expect(h.err.at(-1)).toContain("holds no key");
+  });
+
+  it("needs exactly one id", async () => {
+    const h = harness(new FakeStore(() => NOW));
+    expect(await h.run("release", [])).toBe(2);
+    expect(h.err.join("\n")).toMatch(/Usage: mcp-safewrite release <id> \[--state DIR\] \[--force\]/);
+  });
+});
+
+describe("--help on each admin command", () => {
+  it("prints the usage, what it does and every flag, and touches nothing", async () => {
+    for (const cmd of ADMIN_COMMANDS) {
+      const h = harness(new FakeStore(() => NOW), {
+        stdinIsTTY: false,
+        openStore: () => {
+          throw new Error("opened the store");
+        },
+      });
+      expect(await h.run(cmd, ["--help"])).toBe(0);
+      expect(h.text()).toContain(`Usage: mcp-safewrite ${cmd}`);
+      expect(h.text()).toContain("--state DIR");
+      expect(h.err).toEqual([]);
+    }
+    expect(adminHelp("approve")).toMatch(/--yes[\s\S]*--force[\s\S]*approve is for a person: it refuses to run without a terminal\. --force lets a script that a person started run it\./);
+    expect(adminHelp("reject")).toMatch(/--reason TEXT[\s\S]*--force/);
+    expect(adminHelp("release")).toMatch(/Frees the key of one finished write[\s\S]*--force/);
+    expect(adminHelp("ui")).toContain("--port N");
+    expect(adminHelp("log")).toMatch(/--limit[\s\S]*--server[\s\S]*--tool[\s\S]*--status[\s\S]*--json/);
+    expect(adminHelp("pending")).toContain("--json");
+  });
+});
+
+describe("a state directory with no log", () => {
+  const none = (io: Partial<AdminIO> = {}) =>
+    harness(new FakeStore(() => NOW), {
+      logExists: () => false,
+      openStore: () => {
+        throw new Error("opened the store");
+      },
+      ...io,
+    });
+
+  it("log and pending say so, exit 0, and do not open or create anything", async () => {
+    for (const cmd of ["log", "pending"]) {
+      const h = none();
+      expect(await h.run(cmd, ["--state", "/tmp/not-there"])).toBe(0);
+      expect(h.out).toEqual(["No log at /tmp/not-there yet."]);
+    }
+  });
+
+  it("with --json the output is still JSON, and the sentence goes to stderr", async () => {
+    const h = none();
+    expect(await h.run("pending", ["--json", "--state", "/tmp/not-there"])).toBe(0);
+    expect(h.out).toEqual(["[]"]);
+    expect(h.err).toEqual(["No log at /tmp/not-there yet."]);
+  });
+
+  it("a command that needs a write says there is none and exits 1", async () => {
+    for (const [cmd, argv] of [
+      ["approve", ["w_x", "--yes"]],
+      ["reject", ["w_x"]],
+      ["release", ["w_x"]],
+      ["resolve", ["w_x", "happened"]],
+    ] as const) {
+      const h = none();
+      expect(await h.run(cmd, [...argv, "--state", "/tmp/not-there"])).toBe(1);
+      expect(h.err.join("\n")).toContain("No log at /tmp/not-there yet");
+    }
   });
 });

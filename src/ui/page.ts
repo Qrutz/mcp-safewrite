@@ -88,10 +88,15 @@ export function renderLog(rows: WriteRecord[], now: number): string {
       }
       if (r.scopeLabel) facts.push(`Scope: ${esc(r.scopeLabel)}.`);
       if (r.detail) facts.push(esc(r.detail));
+      // Only a finished write that holds a key can be released. Other states have their own section or command.
+      const release =
+        r.holdsKey && r.status === "ok"
+          ? `\n    <p class="actions"><button type="button" data-act="release" data-id="${esc(r.id)}">Release key</button> <span class="muted">The write stays logged as done. The same call can then be sent again.</span></p>`
+          : "";
       return `<details class="row" data-id="${esc(r.id)}">
   <summary><span class="c-age">${ageSpan(r.createdAt, now)}</span><span class="c-status s-${esc(r.status)}">${esc(r.status)}</span><span class="c-tool">${esc(r.server)} / ${esc(r.tool)}</span><span class="c-args">${esc(oneLineJson(r.args, 80))}</span>${m.length ? `<span class="c-marks">${esc(m.join(", "))}</span>` : ""}</summary>
   <div class="body">
-    <p><code>${esc(r.id)}</code> ${facts.join(" ")}</p>
+    <p><code>${esc(r.id)}</code> ${facts.join(" ")}</p>${release}
     <h4>Arguments</h4>
     ${argsBlock(r)}
     <h4>Result${r.resultPartial ? " (stored copy is partial)" : ""}</h4>
@@ -238,7 +243,10 @@ const SCRIPT = `
     var body = { id: b.getAttribute("data-id") };
     var path = "/api/resolve";
     if (act === "approve") path = "/api/approve";
-    else if (act === "reject") {
+    else if (act === "release") {
+      if (!window.confirm("Release the key of " + body.id + "? The same call can then be sent again.")) return;
+      path = "/api/release";
+    } else if (act === "reject") {
       path = "/api/reject";
       var card = b.closest(".card");
       var input = card ? card.querySelector("input[data-reason-for]") : null;
