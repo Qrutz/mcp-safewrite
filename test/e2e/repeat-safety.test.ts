@@ -133,6 +133,19 @@ describeE2E("repeat safety", () => {
     expect(Object.keys(sb.data().invoices)).toHaveLength(1);
   });
 
+  it("four proxies started at the same moment on a fresh state dir all start", async () => {
+    // Two MCP clients launched together on first use (for example two editor
+    // windows) open the same new SQLite file at once.
+    for (let round = 0; round < 3; round++) {
+      sb = Sandbox.create(`fresh-${round}`);
+      const config = paymentsConfig(sb);
+      const started = await Promise.allSettled([1, 2, 3, 4].map((n) => sb.start({ config, name: `p${n}` })));
+      const failed = started.filter((s) => s.status === "rejected").map((s) => String((s as PromiseRejectedResult).reason).split("\n").slice(0, 3).join(" "));
+      expect(failed, failed.join("\n")).toEqual([]);
+      await sb.cleanup();
+    }
+  });
+
   it("two proxies with a caller key and no other rule: one upstream call", async () => {
     sb = Sandbox.create("two-proxies-key");
     const config = paymentsConfig(sb, { tools: {}, top: { dedupeWindow: 0 } });
