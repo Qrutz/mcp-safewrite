@@ -112,6 +112,37 @@ function openRaw(path: string): { raw: RawDb; driver: DriverName } {
   );
 }
 
+/** True for SQLITE_BUSY and SQLITE_LOCKED, from either driver. */
+export function isBusy(e: unknown): boolean {
+  const code = String((e as { code?: unknown } | null)?.code ?? "");
+  const errcode = Number((e as { errcode?: unknown } | null)?.errcode ?? NaN);
+  const text = errText(e);
+  return /SQLITE_BUSY|SQLITE_LOCKED/.test(code) || errcode === 5 || errcode === 6 || /database is locked|database table is locked|SQLITE_BUSY/i.test(text);
+}
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Runs `fn` again when SQLite says the file is busy, with growing pauses, for about
+ * `totalMs`. Some steps do not wait by themselves even with busy_timeout set: switching
+ * to WAL, and the first write of two processes that open a new file at the same moment.
+ */
+export function retryBusy<T>(fn: () => T, totalMs = 8000): T {
+  const start = Date.now();
+  let pause = 5;
+  for (;;) {
+    try {
+      return fn();
+    } catch (e) {
+      if (!isBusy(e) || Date.now() - start > totalMs) throw e;
+      sleepSync(pause + Math.floor(Math.random() * pause));
+      pause = Math.min(200, pause * 2);
+    }
+  }
+}
+
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
@@ -128,7 +159,27 @@ export function openDb(stateDir: string): Db {
   } catch {
     /* a file system without modes */
   }
-  const { raw, driver } = openRaw(path);
+  // Open and set the pragmas as one step that is tried again when another process holds the file.
+  const { raw, driver } = retryBusy(() => {
+    const opened = openRaw(path);
+    try {
+      // busy_timeout first, so later statements wait for other processes.
+      opened.raw.exec("PRAGMA busy_timeout = 5000");
+      opened.raw.exec("PRAGMA journal_mode = WAL");
+      // FULL: a committed row survives power loss. The log is small and a lost "sent" row
+      // could let a call go out twice.
+      opened.raw.exec("PRAGMA synchronous = FULL");
+      opened.raw.exec("PRAGMA foreign_keys = ON");
+      return opened;
+    } catch (e) {
+      try {
+        opened.raw.close();
+      } catch {
+        /* nothing to close */
+      }
+      throw e;
+    }
+  });
   const cache = new Map<string, Stmt>();
   let depth = 0;
   let closed = false;
@@ -158,7 +209,8 @@ export function openDb(stateDir: string): Db {
     },
     tx<T>(fn: () => T): T {
       if (depth > 0) return fn();
-      raw.exec("BEGIN IMMEDIATE");
+      // BEGIN IMMEDIATE waits up to busy_timeout. Under a pile-up it can still give up, so it is tried again.
+      retryBusy(() => raw.exec("BEGIN IMMEDIATE"));
       depth = 1;
       try {
         const out = fn();
@@ -187,12 +239,5 @@ export function openDb(stateDir: string): Db {
     },
   };
 
-  // busy_timeout first, so the pragmas below wait when another process is opening the file.
-  db.exec("PRAGMA busy_timeout = 5000");
-  db.exec("PRAGMA journal_mode = WAL");
-  // FULL: a committed row survives power loss. The log is small and a lost "sent" row
-  // could let a call go out twice.
-  db.exec("PRAGMA synchronous = FULL");
-  db.exec("PRAGMA foreign_keys = ON");
   return db;
 }

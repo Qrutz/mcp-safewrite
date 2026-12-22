@@ -61,6 +61,8 @@ export interface DerivedKey {
   source: KeySource;
   /** In words, what the key stands for. Never holds a value that looks secret. */
   label: string;
+  /** The caller's idempotency_key in words, when a declared rule decided instead of it. */
+  alsoCarried?: string;
 }
 
 export type KeyOutcome = { ok: true; key: DerivedKey | null } | { ok: false; refused: string };
@@ -68,9 +70,9 @@ export type KeyOutcome = { ok: true; key: DerivedKey | null } | { ok: false; ref
 export const MAX_CALLER_KEY = 200;
 
 /**
- * Where the key comes from, first match wins: the caller's idempotency_key, the tool's
- * declared `unique` values, then the digest of the whole argument object when the tool has
- * a dedupe window. Null when the call runs without a key.
+ * Where the key comes from, first match wins: the tool's declared `unique` values, the
+ * caller's idempotency_key, then the digest of the whole argument object when the tool
+ * has a dedupe window. Null when the call runs without a key.
  */
 export function deriveKey(o: {
   policy: Pick<ToolPolicy, "unique" | "dedupeWindowMs">;
@@ -80,6 +82,8 @@ export function deriveKey(o: {
   argsHash: string;
   secret: string;
 }): KeyOutcome {
+  // The caller's key is checked first so a bad one is refused whatever rule applies.
+  let caller: DerivedKey | null = null;
   const ck = o.callerKey;
   if (ck !== undefined && ck !== null && ck !== "") {
     if (typeof ck !== "string" && typeof ck !== "number") {
@@ -91,16 +95,15 @@ export function deriveKey(o: {
     }
     if (text !== "") {
       const hidden = redactValue(text).changed;
-      return {
-        ok: true,
-        key: {
-          key: hidden ? `c:h:${digest(o.secret, text)}` : `c:${text}`,
-          source: "caller",
-          label: hidden ? "idempotency_key (hidden, it looks like a secret)" : `idempotency_key ${JSON.stringify(text)}`,
-        },
+      caller = {
+        key: hidden ? `c:h:${digest(o.secret, text)}` : `c:${text}`,
+        source: "caller",
+        label: hidden ? "idempotency_key (hidden, it looks like a secret)" : `idempotency_key ${JSON.stringify(text)}`,
       };
     }
   }
+  // The declared rule wins over a caller key: "one invoice per order" must hold against a
+  // caller that makes up a new key for every attempt.
   const unique = (o.policy.unique ?? []).filter((p) => typeof p === "string" && p !== "");
   if (unique.length > 0) {
     const pairs: Array<[string, string]> = [];
@@ -114,7 +117,7 @@ export function deriveKey(o: {
       pairs.push([path, asText(v)]);
     }
     // A call that leaves a declared value out cannot be the repeat of one that named it.
-    // It falls through to the automatic rule.
+    // It falls through to the caller key, then to the automatic rule.
     if (complete) {
       const label = pairs
         .map(([path, text]) => {
@@ -124,9 +127,13 @@ export function deriveKey(o: {
           return hidden ? `${path} (hidden)` : `${path} ${JSON.stringify(shown)}`;
         })
         .join(", ");
-      return { ok: true, key: { key: `u:${digest(o.secret, pairs)}`, source: "unique", label } };
+      return {
+        ok: true,
+        key: { key: `u:${digest(o.secret, pairs)}`, source: "unique", label, ...(caller ? { alsoCarried: caller.label } : {}) },
+      };
     }
   }
+  if (caller) return { ok: true, key: caller };
   if (o.policy.dedupeWindowMs > 0) {
     return { ok: true, key: { key: `a:${o.argsHash}`, source: "auto", label: "the same arguments" } };
   }

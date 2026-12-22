@@ -39,7 +39,7 @@ export function foresee(engine: Engine, policy: ToolPolicy, parsed: ParsedCall):
       return {
         would: "replay",
         ofWrite: holder.id,
-        text: `A real call would not be sent. It would be answered with the result of write ${holder.id}, made ${when(holder.createdAt, now)} (a replay). To send it anyway, pass a new ${KEY_ARG}.`,
+        text: `A real call would not be sent. It would be answered with the result of write ${holder.id}, made ${when(holder.createdAt, now)} (a replay). ${holder.keySource === "unique" ? `To run it again, undo write ${holder.id} first.` : `To send it anyway, pass a new ${KEY_ARG}.`}`,
       };
     case "running":
       return { would: "wait_for_running", ofWrite: holder.id, text: `A real call would not be sent. It would wait for write ${holder.id}, an identical call that is running now, and get its result.` };
@@ -79,7 +79,9 @@ function keyLine(policy: ToolPolicy, parsed: ParsedCall): string {
   const k = parsed.key;
   if (!k) return "Key: none. A repeat of this call would be sent again.";
   if (k.source === "caller") return `Key: the ${k.label} from the call. It has no expiry.`;
-  if (k.source === "unique") return `Key: declared. ${policy.tool} runs once per ${k.label}. It has no expiry.`;
+  if (k.source === "unique") {
+    return `Key: declared. ${policy.tool} runs once per ${k.label}. It has no expiry.${k.alsoCarried ? ` The ${k.alsoCarried} in the call does not change that.` : ""}`;
+  }
   return `Key: automatic. An identical call inside ${span(policy.dedupeWindowMs)} is answered from the log and not sent.`;
 }
 

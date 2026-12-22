@@ -99,11 +99,13 @@ describe("replay", () => {
     const second = await w.call("send", { idempotency_key: "k1", to: "ann" });
     expect(w.upstream.count("send")).toBe(1);
     const id = String(meta(first)["id"]);
-    const head = String(second.content[0]?.["text"]);
-    expect(head).toContain(`This is a replay of write ${id}, first made 3 minutes ago`);
-    expect(head).toContain("Nothing was sent this time.");
-    expect(head).toContain("pass a new idempotency_key");
-    expect(second.content[1]).toEqual({ type: "text", text: "sent" });
+    // The upstream's block stays first. The proxy's note is the last block.
+    expect(second.content).toHaveLength(2);
+    expect(second.content[0]).toEqual({ type: "text", text: "sent" });
+    const note = String(second.content[1]?.["text"]);
+    expect(note).toContain(`This is a replay of write ${id}, first made 3 minutes ago`);
+    expect(note).toContain("Nothing was sent this time.");
+    expect(note).toContain("pass a new idempotency_key");
     expect(second.structuredContent).toEqual({ id: "m1" });
     expect(second.isError).toBeUndefined();
     expect(meta(second)).toMatchObject({ replayed: true, replayOf: id, sent: false });
@@ -184,12 +186,37 @@ describe("declared uniqueness", () => {
     expect(b.isError).toBeUndefined();
     expect(w.upstream.count("create_invoice")).toBe(2);
   });
-  it("lets a caller key win over the declaration", async () => {
+  it("holds against a caller that sends a new idempotency_key per attempt", async () => {
     const w = makeWorld([policy("create_invoice", { unique: ["order_id"] })]);
-    await w.call("create_invoice", { order_id: "A" });
-    const r = await w.call("create_invoice", { order_id: "A", idempotency_key: "second-on-purpose" });
-    expect(meta(r)).toMatchObject({ replayed: false, key: { source: "caller" } });
-    expect(w.upstream.count("create_invoice")).toBe(2);
+    const first = await w.call("create_invoice", { order_id: "A", idempotency_key: "try-1" });
+    const id = String(meta(first)["id"]);
+    expect(meta(first)["key"]).toEqual({ source: "unique", label: 'order_id "A"' });
+    expect(w.core.store.get(id)?.detail).toContain('The call also carried idempotency_key "try-1".');
+    const r = await w.call("create_invoice", { order_id: "A", idempotency_key: "try-2" });
+    expect(meta(r)).toMatchObject({ replayed: true, replayOf: id });
+    const note = text(r);
+    expect(note).toContain('create_invoice runs once per order_id "A".');
+    expect(note).toContain(`undo write ${id} first with undo_write`);
+    expect(note).not.toContain("pass a new idempotency_key");
+    const other = await w.call("create_invoice", { order_id: "A", amount: 2, idempotency_key: "try-3" });
+    expect(other.isError).toBe(true);
+    expect(text(other)).not.toContain("pass a new idempotency_key");
+    expect(w.upstream.count("create_invoice")).toBe(1);
+  });
+  it("uses the caller key when the declared value is missing", async () => {
+    const w = makeWorld([policy("create_invoice", { unique: ["order_id"] })]);
+    const a = await w.call("create_invoice", { amount: 1, idempotency_key: "k" });
+    expect(meta(a)["key"]).toMatchObject({ source: "caller" });
+    expect(meta(await w.call("create_invoice", { amount: 1, idempotency_key: "k" }))["replayed"]).toBe(true);
+  });
+  it("does not say a clean result was redacted, whatever the key order of the result", async () => {
+    const w = makeWorld([policy("post")]);
+    w.upstream.on("post", () => ({ _meta: { a: 1 }, structuredContent: { z: 1, a: 2 }, content: [{ text: "fine", type: "text" }] }));
+    await w.call("post", { a: 1 });
+    const again = await w.call("post", { a: 1 });
+    expect(meta(again)).toMatchObject({ replayed: true, partial: false });
+    expect(text(again)).not.toContain("stored copy");
+    expect(again.content[0]).toEqual({ text: "fine", type: "text" });
   });
 });
 

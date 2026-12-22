@@ -101,36 +101,49 @@ export function redactText(input: string): string {
   return s;
 }
 
-function redactString(input: string, extra: Set<string>, depth: number): string {
+interface Walk {
+  extra: Set<string>;
+  /** Set when anything was replaced. */
+  changed: boolean;
+}
+
+function redactString(input: string, w: Walk, depth: number): string {
   // A string that is itself JSON (common in text blocks) is redacted by its key names too.
   const t = input.trimStart();
   if (depth < 4 && (t.startsWith("{") || t.startsWith("[")) && input.length <= 4 * 1024 * 1024) {
     try {
       const parsed: unknown = JSON.parse(input);
       if (parsed && typeof parsed === "object") {
-        const before = JSON.stringify(parsed);
-        const red = walk(parsed, extra, depth + 1, "");
-        const after = JSON.stringify(red);
-        return after === before ? input : after;
+        const inner: Walk = { extra: w.extra, changed: false };
+        const red = walk(parsed, inner, depth + 1, "");
+        if (!inner.changed) return input;
+        w.changed = true;
+        return JSON.stringify(red);
       }
     } catch {
       /* not JSON, fall through */
     }
   }
-  return redactText(input);
+  const out = redactText(input);
+  if (out !== input) w.changed = true;
+  return out;
 }
 
-function walk(value: unknown, extra: Set<string>, depth: number, path: string): unknown {
-  if (typeof value === "string") return redactString(value, extra, depth);
-  if (Array.isArray(value)) return value.map((v) => walk(v, extra, depth, path));
+function walk(value: unknown, w: Walk, depth: number, path: string): unknown {
+  if (typeof value === "string") return redactString(value, w, depth);
+  if (Array.isArray(value)) return value.map((v) => walk(v, w, depth, path));
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
       const childPath = path === "" ? k : `${path}.${k}`;
-      const verdict = extra.has(childPath.toLowerCase()) ? "always" : nameVerdict(k, extra);
-      if (verdict === "always" && v !== null && v !== undefined) out[k] = REDACTED;
-      else if (verdict === "secretish" && (typeof v === "string" ? v !== "" : v !== null && typeof v === "object")) out[k] = REDACTED;
-      else out[k] = walk(v, extra, depth, childPath);
+      const verdict = w.extra.has(childPath.toLowerCase()) ? "always" : nameVerdict(k, w.extra);
+      const hide =
+        (verdict === "always" && v !== null && v !== undefined) ||
+        (verdict === "secretish" && (typeof v === "string" ? v !== "" : v !== null && typeof v === "object"));
+      if (hide) {
+        if (v !== REDACTED) w.changed = true;
+        out[k] = REDACTED;
+      } else out[k] = walk(v, w, depth, childPath);
     }
     return out;
   }
@@ -148,9 +161,9 @@ function extraSet(names: string[] | undefined): Set<string> {
 
 /** Redacts any JSON value. `changed` is true when the stored copy differs from the input. */
 export function redactValue(value: unknown, extraNames?: string[]): { value: unknown; changed: boolean } {
-  const out = walk(value, extraSet(extraNames), 0, "");
-  const changed = JSON.stringify(out) !== JSON.stringify(value);
-  return { value: out, changed };
+  const w: Walk = { extra: extraSet(extraNames), changed: false };
+  const out = walk(value, w, 0, "");
+  return { value: out, changed: w.changed };
 }
 
 function byteLength(s: string): number {
@@ -239,7 +252,7 @@ function base64Bytes(data: string): number {
   return Math.max(0, Math.floor((len * 3) / 4) - pad);
 }
 
-function storeBlock(block: ContentBlock, extra: string[] | undefined, count: { binary: number }): ContentBlock {
+function storeBlock(block: ContentBlock, extra: string[] | undefined, count: { binary: number; redacted: boolean }): ContentBlock {
   if (typeof block["data"] === "string" && block.type !== "text") {
     // image, audio and any other block that carries base64 data
     count.binary++;
@@ -258,31 +271,43 @@ function storeBlock(block: ContentBlock, extra: string[] | undefined, count: { b
     const r = res as Record<string, unknown>;
     const blob = r["blob"] as string;
     const { blob: _blob, ...rest } = r;
-    return { ...block, resource: { ...(redactValue(rest, extra).value as object), omitted: true, bytes: base64Bytes(blob), sha256: sha256(blob) } };
+    const red = redactValue(rest, extra);
+    if (red.changed) count.redacted = true;
+    return { ...block, resource: { ...(red.value as object), omitted: true, bytes: base64Bytes(blob), sha256: sha256(blob) } };
   }
-  return redactValue(block, extra).value as ContentBlock;
+  const red = redactValue(block, extra);
+  if (red.changed) count.redacted = true;
+  return red.value as ContentBlock;
 }
 
 /** A tool result as it goes to disk: redacted, binary blocks described, cut over the size limit. */
 export function storeResult(result: ToolResult, extraNames?: string[], maxBytes: number = DEFAULTS.maxStoredResultBytes): StoredResult {
-  const count = { binary: 0 };
+  // "Redacted" is a fact the redactor reports. It is not found by comparing text, which
+  // would also trip on key order.
+  const count = { binary: 0, redacted: false };
   const content = Array.isArray(result.content) ? result.content.map((b) => storeBlock(b, extraNames, count)) : [];
   const stored: ToolResult = { content };
-  if (result.structuredContent !== undefined) stored.structuredContent = redactValue(result.structuredContent, extraNames).value as Record<string, unknown>;
+  if (result.structuredContent !== undefined) {
+    const red = redactValue(result.structuredContent, extraNames);
+    if (red.changed) count.redacted = true;
+    stored.structuredContent = red.value as Record<string, unknown>;
+  }
   if (result.isError !== undefined) stored.isError = result.isError;
-  if (result._meta !== undefined) stored._meta = redactValue(result._meta, extraNames).value as Record<string, unknown>;
+  if (result._meta !== undefined) {
+    const red = redactValue(result._meta, extraNames);
+    if (red.changed) count.redacted = true;
+    stored._meta = red.value as Record<string, unknown>;
+  }
 
-  const original = JSON.stringify({ ...result, content: Array.isArray(result.content) ? result.content : [] });
   const full = JSON.stringify(stored);
   const bytes = byteLength(full);
   const info: ResultInfo = { bytes };
   let partial = false;
-  // Compare without binary blocks: those are counted on their own.
   if (count.binary > 0) {
     info.binaryBlocks = count.binary;
     partial = true;
   }
-  if (count.binary === 0 ? full !== original : redactedBesidesBinary(result, stored)) {
+  if (count.redacted) {
     info.redacted = true;
     partial = true;
   }
@@ -318,20 +343,6 @@ export function storeResult(result: ToolResult, extraNames?: string[], maxBytes:
     stored.content = kept;
   }
   return { result: stored, partial, info: partial ? info : null };
-}
-
-function redactedBesidesBinary(original: ToolResult, stored: ToolResult): boolean {
-  const o = Array.isArray(original.content) ? original.content : [];
-  for (let i = 0; i < o.length; i++) {
-    const sb = stored.content[i];
-    if (sb && sb["omitted"] === true) continue;
-    if (sb && typeof sb["resource"] === "object" && sb["resource"] && (sb["resource"] as Record<string, unknown>)["omitted"] === true) continue;
-    if (JSON.stringify(o[i]) !== JSON.stringify(sb)) return true;
-  }
-  return (
-    JSON.stringify(original.structuredContent) !== JSON.stringify(stored.structuredContent) ||
-    JSON.stringify(original._meta) !== JSON.stringify(stored._meta)
-  );
 }
 
 /** In words, what a stored result lacks. Empty when nothing is missing. */

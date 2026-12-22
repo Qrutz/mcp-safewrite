@@ -6,7 +6,9 @@ import { holdsMarker, redactText, redactValue, storeArgs, storeResult } from "..
 import { resolveTemplate, resultData, resultIsEmpty } from "../../../src/core/template.js";
 import { ago } from "../../../src/core/messages.js";
 import { policy, tempDir } from "./helpers.js";
-import { openDb } from "../../../src/core/db.js";
+import { spawn } from "node:child_process";
+import { openDb, retryBusy } from "../../../src/core/db.js";
+import { SqliteStore } from "../../../src/core/store.js";
 
 describe("stable JSON and digest", () => {
   it("ignores key order and tells values apart", () => {
@@ -26,8 +28,10 @@ describe("key derivation", () => {
   const base = { argsHash: "h", secret: "s" };
   it("prefers the caller key, then declared values, then the automatic key", () => {
     const p = policy("create_invoice", { unique: ["order_id"] });
-    const caller = deriveKey({ ...base, policy: p, args: { order_id: "O-1" }, callerKey: "abc" });
+    const caller = deriveKey({ ...base, policy: policy("x"), args: { order_id: "O-1" }, callerKey: "abc" });
     expect(caller).toMatchObject({ ok: true, key: { source: "caller", key: "c:abc", label: 'idempotency_key "abc"' } });
+    const both = deriveKey({ ...base, policy: p, args: { order_id: "O-1" }, callerKey: "abc" });
+    expect(both).toMatchObject({ ok: true, key: { source: "unique", label: 'order_id "O-1"', alsoCarried: 'idempotency_key "abc"' } });
     const declared = deriveKey({ ...base, policy: p, args: { order_id: "O-1" }, callerKey: undefined });
     expect(declared).toMatchObject({ ok: true, key: { source: "unique", label: 'order_id "O-1"' } });
     const auto = deriveKey({ ...base, policy: policy("x"), args: { a: 1 }, callerKey: undefined });
@@ -113,6 +117,13 @@ describe("redaction", () => {
     expect(s.info?.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(Buffer.byteLength(JSON.stringify(s.result))).toBeLessThanOrEqual(256 * 1024);
   });
+  it("reports redaction as a fact, not by comparing text", () => {
+    const clean = storeResult({ _meta: { b: 1, a: 2 }, isError: false, structuredContent: { z: 1, a: 2 }, content: [{ text: "fine", type: "text" }] } as never);
+    expect(clean).toMatchObject({ partial: false, info: null });
+    const dirty = storeResult({ _meta: { b: 1 }, content: [{ type: "text", text: "Bearer abc.DEF-123456789" }] });
+    expect(dirty.info).toMatchObject({ redacted: true });
+    expect(redactValue({ password: "[redacted]" }).changed).toBe(false);
+  });
   it("marks a small clean result as whole", () => {
     const s = storeResult({ content: [{ type: "text", text: "fine" }], structuredContent: { id: 7 } });
     expect(s).toMatchObject({ partial: false, info: null });
@@ -178,6 +189,67 @@ describe("the state file", () => {
     expect(db.prepare("SELECT count(*) AS n FROM t").get()).toMatchObject({ n: 1 });
     db.close();
     expect(readFileSync(db.path).subarray(0, 15).toString()).toBe("SQLite format 3");
+  });
+  it("tries again when SQLite says the file is busy", () => {
+    let n = 0;
+    const out = retryBusy(() => {
+      if (++n < 4) throw Object.assign(new Error("database is locked"), { code: "ERR_SQLITE_ERROR", errcode: 5 });
+      return "done";
+    });
+    expect([out, n]).toEqual(["done", 4]);
+    expect(() => retryBusy(() => {
+      throw new Error("no such table: x");
+    })).toThrow("no such table");
+    expect(() => retryBusy(() => {
+      throw Object.assign(new Error("busy"), { code: "SQLITE_BUSY" });
+    }, 60)).toThrow("busy");
+  });
+  it("opens a new state directory while another process holds the file locked", async () => {
+    const dir = tempDir();
+    const file = join(dir, "state.db");
+    // The child creates the file, takes an exclusive lock, and lets go after 700 ms.
+    const script = `
+      const { DatabaseSync } = require("node:sqlite");
+      const db = new DatabaseSync(${JSON.stringify(file)});
+      db.exec("BEGIN EXCLUSIVE; CREATE TABLE IF NOT EXISTS other (a);");
+      console.log("locked");
+      setTimeout(() => { db.exec("COMMIT"); db.close(); }, 700);
+    `;
+    const child = spawn(process.execPath, ["--no-warnings", "-e", script], { stdio: ["ignore", "pipe", "inherit"] });
+    const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
+    const locked = await new Promise<boolean>((resolve) => {
+      child.stdout.on("data", (d: Buffer) => d.toString().includes("locked") && resolve(true));
+      child.on("exit", () => resolve(false));
+    });
+    if (!locked) return; // this Node has no node:sqlite to make the lock with
+    const stores = [new SqliteStore(dir), new SqliteStore(dir)];
+    expect(stores[0]!.secret).toBe(stores[1]!.secret);
+    expect(stores[0]!.getMeta("schema_version")).toBe("1");
+    for (const s of stores) s.close();
+    await exited;
+  });
+  it("lets several processes create one new state directory at the same moment", async () => {
+    const dir = tempDir();
+    const file = join(dir, "state.db");
+    // Each child does what a proxy does first: open, switch to WAL, create a table, write.
+    const script = `
+      const { DatabaseSync } = require("node:sqlite");
+      const db = new DatabaseSync(${JSON.stringify(file)});
+      const end = Date.now() + 1500;
+      (function go() {
+        try {
+          db.exec("PRAGMA journal_mode = WAL; BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS noise (a); INSERT INTO noise VALUES (1); COMMIT;");
+        } catch { try { db.exec("ROLLBACK"); } catch {} }
+        if (Date.now() < end) setTimeout(go, 1); else db.close();
+      })();
+    `;
+    const children = [0, 1, 2].map(() => spawn(process.execPath, ["--no-warnings", "-e", script], { stdio: "ignore" }));
+    await new Promise((r) => setTimeout(r, 150));
+    const opened: SqliteStore[] = [];
+    for (let i = 0; i < 20; i++) opened.push(new SqliteStore(dir));
+    expect(new Set(opened.map((s) => s.secret)).size).toBe(1);
+    for (const s of opened) s.close();
+    await Promise.all(children.map((c) => new Promise((resolve) => c.on("exit", resolve))));
   });
   it("refuses an unknown driver name with a sentence", () => {
     process.env["MCP_SAFEWRITE_SQLITE"] = "postgres";

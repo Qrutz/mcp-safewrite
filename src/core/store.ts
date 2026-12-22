@@ -185,7 +185,7 @@ export interface NewRow {
   args: Record<string, unknown>;
   argsExact: boolean;
   argsHash: string;
-  key?: { key: string; source: KeySource; label: string } | null;
+  key?: { key: string; source: KeySource; label: string; alsoCarried?: string } | null;
   undoes?: string | null;
   /** For a pending row: when the request expires. */
   approvalExpiresAt?: number | null;
@@ -470,7 +470,11 @@ export class SqliteStore implements Store {
           stored ? JSON.stringify(stored.result) : null,
           stored?.partial ? 1 : 0,
           json(stored?.info ?? null),
-          n.detail ? redactText(n.detail) : null,
+          n.detail
+            ? redactText(n.detail)
+            : n.key?.alsoCarried && n.status !== "dry_run"
+              ? `The call also carried ${n.key.alsoCarried}. The declared rule (${n.key.label}) decided, not that key.`
+              : null,
           n.status === "dry_run" ? null : (n.key?.key ?? null),
           n.status === "dry_run" ? null : (n.key?.source ?? null),
           n.status === "dry_run" ? null : (n.key?.label ?? null),
@@ -591,7 +595,7 @@ export class SqliteStore implements Store {
         const lateNote = live ? detail : `The answer arrived late, after this write was ${row.settledHow === "lookup" || row.settledHow === "resolve" ? "settled another way" : "marked unknown"}. This is the real answer.`;
         this.db
           .prepare(
-            "UPDATE writes SET status = 'ok', result = ?, result_partial = ?, result_info = ?, detail = ?, finished_at = ?, holds_key = ?, recovered = 0, settled_how = 'answer' WHERE id = ?",
+            "UPDATE writes SET status = 'ok', result = ?, result_partial = ?, result_info = ?, detail = COALESCE(?, CASE WHEN settled_how IS NULL THEN detail END), finished_at = ?, holds_key = ?, recovered = 0, settled_how = 'answer' WHERE id = ?",
           )
           .run(stored ? JSON.stringify(stored.result) : null, stored?.partial ? 1 : 0, json(stored?.info ?? null), lateNote, now, holds, id);
         if (row.kind === "undo" && row.undoes) this.markUndone(row.undoes, id);
@@ -604,6 +608,19 @@ export class SqliteStore implements Store {
       } else {
         this.db.prepare("UPDATE writes SET status = 'unknown', detail = ?, finished_at = ?, settled_how = 'answer' WHERE id = ?").run(detail, now, id);
       }
+      return this.getRow(id);
+    });
+  }
+
+  /**
+   * running -> approved, for an approved call whose send never left the proxy (the upstream
+   * was not connected). The approval is not used up: the next ask sends it.
+   */
+  unclaim(id: string, instance: string): WriteRow | undefined {
+    return this.db.tx(() => {
+      this.db
+        .prepare("UPDATE writes SET status = 'approved', sent_at = NULL WHERE id = ? AND instance = ? AND status = 'running' AND approval_required = 1 AND approval_decision = 'approved'")
+        .run(id, instance);
       return this.getRow(id);
     });
   }

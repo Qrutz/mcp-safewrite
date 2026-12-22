@@ -93,6 +93,8 @@ export class Engine {
   private readonly watchers = new Map<string, Promise<void>>();
   /** Results of approved calls this process sent, kept a while for the caller that asks next. */
   private readonly sent = new Map<string, SendOutcome>();
+  /** Why the last try to send an approved call did not leave the proxy, by write id. */
+  private readonly notSent = new Map<string, string>();
   private readonly timers = new Set<ReturnType<typeof setInterval>>();
   private readonly sleepers = new Set<() => void>();
   private tools: OwnTool[] | undefined;
@@ -335,9 +337,10 @@ export class Engine {
       return { row: this.currentRow(row) };
     });
     this.inflight.set(row.id, p);
-    void p.then(() => {
+    void p.then((out) => {
       this.inflight.delete(row.id);
-      this.pendingArgs.delete(row.id);
+      // A send that never left puts an approved row back. Its arguments are still needed.
+      if (out.row.status !== "approved") this.pendingArgs.delete(row.id);
     });
     return p;
   }
@@ -392,7 +395,17 @@ export class Engine {
     } catch (e) {
       const phase = failurePhase(e);
       const msg = sentence(errorText(e));
-      if (phase === "not_sent") return { row: this.record(row, { status: "failed", detail: `The call was not sent: ${msg}` }) };
+      if (phase === "not_sent") {
+        if (row.approval.required && !this.store.db.closed) {
+          // Nothing left the proxy. The approval still stands and the next ask sends the call.
+          const back = this.store.unclaim(row.id, this.instance);
+          if (back && back.status === "approved") {
+            this.notSent.set(row.id, msg);
+            return { row: back };
+          }
+        }
+        return { row: this.record(row, { status: "failed", detail: `The call was not sent: ${msg}` }) };
+      }
       if (phase === "answered") {
         return { row: this.record(row, { status: "failed", detail: `The upstream refused the call: ${msg} A failed call may still have done part of its work.` }) };
       }
@@ -615,16 +628,21 @@ export class Engine {
         : row.keySource === "caller"
           ? `The ${row.keyLabel} was already used with these arguments.`
           : `An identical call was made inside the ${span(policy?.dedupeWindowMs ?? DEFAULTS.dedupeWindowMs)} window for identical calls.`;
-    const parts = [
-      `This is a replay of write ${row.id}, first made ${when(row.createdAt, now)}. Nothing was sent this time. ${why} To send it again on purpose, pass a new ${KEY_ARG}.`,
-    ];
+    // A declared rule is not bypassed with a new key. Undoing the first write frees it.
+    const again =
+      row.keySource === "unique"
+        ? `A new ${KEY_ARG} does not change that. To run it again for the same ${row.keyLabel}, undo write ${row.id} first with undo_write.`
+        : `To send it again on purpose, pass a new ${KEY_ARG}.`;
+    const parts = [`This is a replay of write ${row.id}, first made ${when(row.createdAt, now)}. Nothing was sent this time. ${why} ${again}`];
     if (row.recovered) parts.push("The answer of the first call was lost. The result below is the answer of the lookup tool, which found that the write happened.");
     if (row.stripped) parts.push("Its arguments and result were removed after the retention time. Only the fact that it ran is kept.");
     else if (!row.result) parts.push(sentence(row.detail) || "No result was stored.");
     const missing = describeMissing(row.resultInfo);
     if (missing) parts.push(missing);
     const meta = { ...this.meta(row), replayed: true, replayOf: row.id, firstMadeAt: iso(row.createdAt), sent: false, partial: row.resultPartial, recovered: row.recovered };
-    return withNote(row.result ?? { content: [] }, parts.join(" "), meta, "start");
+    // The upstream's blocks come first and the note last, as on a fresh write, so an agent
+    // that reads the first block as data keeps working.
+    return withNote(row.result ?? { content: [] }, parts.join(" "), meta, "end");
   }
 
   private mismatch(holder: WriteRow, policy: ToolPolicy): ToolResult {
@@ -640,7 +658,7 @@ export class Engine {
     const meta = { ...this.meta(holder), sent: false, mismatch: true };
     if (holder.keySource === "unique") {
       return refuse(
-        `Refused. Nothing was sent. ${policy.tool} runs once per ${holder.keyLabel}, and write ${holder.id} ${state} for it ${when(holder.createdAt, now)} with other arguments. Call recent_writes to see that write. To change what it did, undo it with undo_write and send this call again. To run a second one on purpose, pass a new ${KEY_ARG}.`,
+        `Refused. Nothing was sent. ${policy.tool} runs once per ${holder.keyLabel}, and write ${holder.id} ${state} for it ${when(holder.createdAt, now)} with other arguments. Call recent_writes to see that write. A new ${KEY_ARG} does not change this rule. To change what that write did, undo it with undo_write and send this call again.`,
         meta,
       );
     }
@@ -696,8 +714,11 @@ export class Engine {
               this.store.finish(id, this.instance, { status: "failed", detail: `The call was not sent: ${this.unavailable(row.server, row.tool)}` });
               return;
             }
+            this.notSent.delete(id);
             const outcome = await this.sendRow(claimed, args, policy);
-            this.keepSent(id, outcome);
+            // Put back to approved (the upstream was not connected): stop here. The next
+            // approval_status or repeat of the call tries again.
+            if (outcome.row.status !== "approved") this.keepSent(id, outcome);
             return;
           }
         } else if (row.instance === this.instance || this.store.instanceDead(row.instance, this.now())) {
@@ -744,6 +765,13 @@ export class Engine {
         );
       }
       case "approved":
+        if (this.notSent.has(id)) {
+          return say(
+            `${what} was approved, but it could not be sent just now: ${sentence(this.notSent.get(id))} Nothing left the proxy and the approval still stands. Call approval_status with id "${row.id}" again in a moment.`,
+            { ...meta, pending: true, sent: false },
+          );
+        }
+        return say(`${what} was approved and is about to be sent. Call approval_status with id "${row.id}" to get the result.`, { ...meta, pending: true });
       case "running":
         return say(`${what} was approved and is being sent. Call approval_status with id "${row.id}" to get the result.`, { ...meta, pending: true });
       case "ok": {
@@ -757,7 +785,7 @@ export class Engine {
           row.result ?? { content: [] },
           `${what} was approved${by} and sent ${when(row.sentAt ?? row.createdAt, now)}. This is its result as stored in the log.${missing ? ` ${missing}` : ""}`,
           meta,
-          "start",
+          "end",
         );
       }
       case "rejected": {

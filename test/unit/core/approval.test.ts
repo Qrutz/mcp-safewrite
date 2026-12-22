@@ -119,6 +119,36 @@ describe("approval", () => {
     expect(text(r)).toContain(`Write ${id} failed`);
     expect(w.core.store.get(id)).toMatchObject({ status: "failed", holdsKey: false });
   });
+  it("a send that never left the proxy puts the row back to approved, and the next ask sends it", async () => {
+    const w = makeWorld([wire()]);
+    const id = String(meta(await w.call("wire", { amount: 5, idempotency_key: "k" }))["id"]);
+    w.upstream.next("wire", { fail: "not_sent" });
+    w.core.store.approve(id, "tester");
+    const first = await w.own("approval_status", { id });
+    expect(first.isError).toBeUndefined();
+    expect(text(first)).toContain("was approved, but it could not be sent just now: the server is not connected.");
+    expect(text(first)).toContain(`Nothing left the proxy and the approval still stands. Call approval_status with id "${id}" again`);
+    expect(w.core.store.get(id)).toMatchObject({ status: "approved", holdsKey: true, sentAt: null });
+    const second = await w.own("approval_status", { id });
+    expect(meta(second)).toMatchObject({ id, status: "ok" });
+    expect(w.upstream.calls.at(-1)?.args).toEqual({ amount: 5 });
+    expect(w.upstream.count("wire")).toBe(2);
+  });
+  it("after a restart, a not-sent approved call is also sent by the same call again", async () => {
+    const a = makeWorld([wire()]);
+    const id = String(meta(await a.call("wire", { amount: 5, idempotency_key: "k" }))["id"]);
+    a.core.crash();
+    a.clock.t += 60_000;
+    const b = makeWorld([wire()], { dir: a.dir, clock: a.clock });
+    b.core.store.approve(id, "tester");
+    b.upstream.next("wire", { fail: "not_sent" });
+    const first = await b.own("approval_status", { id });
+    expect(text(first)).toContain("could not be sent just now");
+    expect(b.core.store.get(id)?.status).toBe("approved");
+    const again = await b.call("wire", { amount: 5, idempotency_key: "k" });
+    expect(meta(again)).toMatchObject({ id, status: "ok" });
+    expect(b.upstream.count("wire")).toBe(2);
+  });
   it("approval_status says so for a write that needed none, and for an unknown id", async () => {
     const w = makeWorld([policy("post")]);
     const id = String(meta(await w.call("post", {}))["id"]);
