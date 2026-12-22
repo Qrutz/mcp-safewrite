@@ -4,7 +4,7 @@ Reviewer tests live in `test/adversarial/`. A test named `HOLE ...` fails today 
 asserts the correct behaviour, so it turns green when the hole is fixed. A test named
 `pin: ...` passes today and pins behaviour I tried to break and could not.
 
-State at the time of writing: 17 failing HOLE tests, 37 passing pins. `npm test` is red
+State at the time of writing: 17 failing HOLE tests, 35 passing pins (52 tests in 6 files). `npm test` is red
 because of the HOLE tests. No source file was changed.
 
 Run: `npx vitest run test/adversarial`
