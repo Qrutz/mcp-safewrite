@@ -42,7 +42,7 @@ npm run build
 npm test
 npm run smoke
 npm pack --dry-run                  # check the file list: dist, presets, docs, llms.txt, AGENTS.md, README.md, CHANGELOG.md, LICENSE
-grep -rn "—\|–" README.md llms.txt AGENTS.md CHANGELOG.md docs launch examples   # should print nothing
+grep -rn $'\xe2\x80\x94\|\xe2\x80\x93' README.md llms.txt AGENTS.md CHANGELOG.md docs launch examples   # em and en dashes, should print nothing
 ```
 
 Try the package as a user would, from the tarball:

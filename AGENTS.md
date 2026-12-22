@@ -50,7 +50,7 @@ Pass `dry_run: true`, or call `preview_write({ "tool": "...", "arguments": { ...
 
 Preview before writes the user has not confirmed, before bulk changes, and when the user asks "what would happen if".
 
-## "What did you just do"
+## "What did you do"
 
 Call `recent_writes`. Each write has an id (`w_` plus 8 characters), the tool, the arguments, the status and whether undo is available. Every write result also ends with a note carrying its id.
 
