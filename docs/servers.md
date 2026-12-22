@@ -16,8 +16,8 @@ tool names were checked there, but no call was made to the real service.
 
 | Preset | Server | Matched by | Reads | Writes | Uniqueness rules | Undo | Tested |
 |---|---|---|---|---|---|---|---|
-| `filesystem` | MCP reference filesystem server | name `secure-filesystem-server`, package `@modelcontextprotocol/server-filesystem` | 10 | 8 | none | restore for write, edit, append; inverse for move, copy, delete_directory | run: live tool list of 1.0.0 |
-| `memory` | MCP reference memory server | name `memory-server`, package `@modelcontextprotocol/server-memory` | 3 | 6 | none | create_relations and delete_relations | run: live tool list of 1.0.0 |
+| `filesystem` | MCP reference filesystem server | name `secure-filesystem-server`, package `@modelcontextprotocol/server-filesystem` | 10 | 8 | none | restore for write, edit, append; inverse for move, copy, delete_directory | run: 1.0.0 through the proxy (write, replay, undo, dry run, move) |
+| `memory` | MCP reference memory server | name `memory-server`, package `@modelcontextprotocol/server-memory` | 3 | 6 | none | create_relations and delete_relations | run: 1.0.0 through the proxy (create, replay, undo, restore undo) |
 | `everything` | MCP reference test server | name `mcp-servers/everything`, package `@modelcontextprotocol/server-everything` | 21 | 4 | none | none | run: live tool list of 1.0.0 |
 | `github` | github/github-mcp-server | name `github-mcp-server`, binary or image `github-mcp-server`, host `api.githubcopilot.com` | 76 | 86 | none | none | untested |
 | `notion` | @notionhq/notion-mcp-server (local) | name `Notion API`, package `@notionhq/notion-mcp-server` | 14 | 10 | none | create page, move page, delete block | untested |
