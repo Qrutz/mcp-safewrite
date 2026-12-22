@@ -1,0 +1,89 @@
+{
+  "name": "mcp-safewrite",
+  "version": "0.1.0",
+  "description": "An MCP proxy that makes agent tool calls safe to repeat, previewable and undoable. Stops duplicate writes, adds dry run, a local write log with undo, and human approval.",
+  "author": "Rhetra",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "mcp-safewrite": "dist/cli/main.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./presets/*.json": "./presets/*.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "presets",
+    "docs",
+    "llms.txt",
+    "AGENTS.md",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.json && chmod +x dist/cli/main.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "vitest run",
+    "test:unit": "vitest run test/unit",
+    "test:e2e": "npm run build && vitest run test/e2e",
+    "smoke": "node scripts/pack-smoke.mjs",
+    "demo": "npm run build && node demo/run-demo.mjs",
+    "prepublishOnly": "npm run typecheck && npm run build && npm test"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-proxy",
+    "mcp-server",
+    "idempotency",
+    "idempotency-key",
+    "duplicate",
+    "retry",
+    "dry-run",
+    "undo",
+    "approval",
+    "human-in-the-loop",
+    "audit-log",
+    "ai-agents",
+    "agent-safety",
+    "claude",
+    "cursor",
+    "codex"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OWNER/mcp-safewrite.git"
+  },
+  "homepage": "https://github.com/OWNER/mcp-safewrite#readme",
+  "bugs": {
+    "url": "https://github.com/OWNER/mcp-safewrite/issues"
+  },
+  "mcpName": "io.github.OWNER/mcp-safewrite",
+  "dependencies": {
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/server": "^2.6.0"
+  },
+  "optionalDependencies": {
+    "better-sqlite3": "^12.11.1"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/server-everything": "^1.0.0",
+    "@modelcontextprotocol/server-filesystem": "^1.0.0",
+    "@modelcontextprotocol/server-memory": "^1.0.0",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.20.8",
+    "typescript": "^7.1.2",
+    "vitest": "^3.2.7"
+  }
+}
