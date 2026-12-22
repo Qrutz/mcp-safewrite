@@ -8,7 +8,7 @@
 import type { CallRequest, Core, CoreOptions, OwnTool, ToolPolicy, ToolResult, UndoRequest, UpstreamCallOptions } from "../types.js";
 import { DEFAULTS, DRY_RUN_ARG, KEY_ARG, UpstreamError } from "../types.js";
 import { dryRunCall } from "./dryrun.js";
-import { deriveKey, digest, type DerivedKey } from "./keys.js";
+import { deriveKey, digest, digestInput, type DerivedKey } from "./keys.js";
 import { META_KEY, ago, iso, refuse, resultText, say, short, span, when, withNote } from "./messages.js";
 import { buildOwnTools } from "./own-tools.js";
 import { describeMissing, storeArgs, storeSnapshot } from "./redact.js";
@@ -212,7 +212,7 @@ export class Engine {
     // argument, so a false value is forwarded as the agent wrote it. A true value takes the
     // native dry-run path.
     if (policy.upstreamHasDryRun && !policy.dryRun && args[DRY_RUN_ARG] !== undefined && flag === false) forwardArgs[DRY_RUN_ARG] = args[DRY_RUN_ARG];
-    const argsHash = digest(this.store.secret, baseArgs);
+    const argsHash = digest(this.store.secret, digestInput(baseArgs, policy.unique));
     const k = deriveKey({ policy, args: baseArgs, callerKey: args[KEY_ARG], argsHash, secret: this.store.secret });
     if (!k.ok) return { refused: k.refused };
     return { baseArgs, forwardArgs, dryRun: flag, argsHash, key: k.key };

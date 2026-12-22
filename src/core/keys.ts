@@ -132,3 +132,29 @@ export function deriveKey(o: {
   }
   return { ok: true, key: null };
 }
+
+/**
+ * The arguments as the request digest sees them. Values named by the tool's `unique` list
+ * are replaced by their text, so `order_id: 1042` and `order_id: "1042"` are the same
+ * request and the second is a replay, not a mismatch.
+ */
+export function digestInput(args: Record<string, unknown>, unique: string[] | undefined): Record<string, unknown> {
+  if (!unique || unique.length === 0) return args;
+  let copy: Record<string, unknown>;
+  try {
+    copy = structuredClone(args);
+  } catch {
+    return args;
+  }
+  for (const path of unique) {
+    if (typeof path !== "string" || path === "") continue;
+    const segs = Object.prototype.hasOwnProperty.call(copy, path) ? [path] : path.split(".");
+    let cur: unknown = copy;
+    for (let i = 0; i < segs.length - 1 && cur !== null && typeof cur === "object"; i++) cur = (cur as Record<string, unknown>)[segs[i]!];
+    const last = segs[segs.length - 1]!;
+    if (cur === null || typeof cur !== "object" || !Object.prototype.hasOwnProperty.call(cur, last)) continue;
+    const v = (cur as Record<string, unknown>)[last];
+    if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") (cur as Record<string, unknown>)[last] = asText(v);
+  }
+  return copy;
+}
