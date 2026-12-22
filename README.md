@@ -1,0 +1,254 @@
+# mcp-safewrite
+
+My agent did it twice. It created the invoice twice and emailed the customer twice.
+
+mcp-safewrite is an MCP proxy. Your agent connects to it, and it connects to the MCP servers you already run. Reads pass through unchanged. Writes become safe to repeat, can be previewed before they run, are kept in a local log you can undo from, and can wait for a person to approve them.
+
+It runs on your machine. State is one SQLite file. There is no server to run and no account.
+
+## Demo
+
+```text
+<!-- DEMO-OUTPUT -->
+```
+
+## Install
+
+Node 20 or later. Put `mcp-safewrite --` in front of the command you already use to start a server.
+
+Claude Code, one line:
+
+```sh
+claude mcp add --transport stdio --scope project memory -- npx -y mcp-safewrite -- npx -y @modelcontextprotocol/server-memory
+```
+
+Claude Code `.mcp.json`, Claude Desktop `claude_desktop_config.json` and Cursor `.cursor/mcp.json` all use this shape:
+
+```json
+{
+  "mcpServers": {
+    "memory": {
+      "command": "npx",
+      "args": ["-y", "mcp-safewrite", "--", "npx", "-y", "@modelcontextprotocol/server-memory"]
+    }
+  }
+}
+```
+
+Codex CLI, `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.memory]
+command = "npx"
+args = ["-y", "mcp-safewrite", "--", "npx", "-y", "@modelcontextprotocol/server-memory"]
+```
+
+Tested end to end with Claude Code. The other three use the same stdio launch and are documented from their own docs. See [docs/clients.md](docs/clients.md) for file locations, name length limits and timeouts.
+
+With no config file you get the write log, protection while a call is in flight, the lost-answer rule and the 10-minute identical-call rule. For declared keys, undo, approval and more than one server, write a config file and start the proxy with it:
+
+```json
+{
+  "mcpServers": {
+    "safewrite": {
+      "command": "npx",
+      "args": ["-y", "mcp-safewrite", "--config", "/absolute/path/to/safewrite.json"]
+    }
+  }
+}
+```
+
+## Repeat safety
+
+Every write tool gets an optional `idempotency_key` argument. Two calls with the same key run once. The second call gets the first call's stored result and a note that says it was replayed.
+
+```json
+{ "name": "create_invoice", "arguments": { "order_id": "O-1001", "amount": 4200, "idempotency_key": "invoice-for-order-O-1001" } }
+```
+
+You can also declare which arguments make a call unique, so the agent does not have to send a key:
+
+```jsonc
+"tools": {
+  "create_invoice": { "unique": ["order_id"] }
+}
+```
+
+Now a second `create_invoice` for order `O-1001` is answered from the log. If it has different arguments, it is refused with a sentence that names the order and the write that already ran for it.
+
+A call that is still running when its repeat arrives makes the repeat wait and share the same result. This holds across two proxy processes on one machine.
+
+A call that was sent and got no answer is marked `unknown` and keeps its key. A retry is not sent. See [docs/lost-answers.md](docs/lost-answers.md).
+
+## Dry run
+
+Every write tool gets an optional `dry_run` argument. With `dry_run: true` nothing is sent. The answer shows the exact call that would go out, the key it would run under, whether it would be a replay or a refusal, whether it would wait for approval and whether undo would be available.
+
+```json
+{ "name": "send_email", "arguments": { "to": "customer@example.com", "subject": "Your invoice", "dry_run": true } }
+```
+
+The `preview_write` tool does the same for any write, including tools where the proxy could not add the argument. If the upstream tool has its own dry-run mode, declare it with `dryRun` and the proxy uses it. See [docs/preview-a-write.md](docs/preview-a-write.md).
+
+## The log and undo
+
+Every write is a row in a local log with an id like `w_3kd9x2ab`. The agent sees the id in a note at the end of each write result. You see the log with:
+
+```sh
+npx mcp-safewrite log
+npx mcp-safewrite log w_3kd9x2ab
+```
+
+Undo runs an inverse that you declare. For example, voiding an invoice:
+
+```jsonc
+"create_invoice": {
+  "undo": { "tool": "void_invoice", "args": { "id": "$result.id" } }
+}
+```
+
+The agent calls `undo_write({ "id": "w_3kd9x2ab" })`. The proxy calls `void_invoice` with the id from the original result and records the undo as its own row.
+
+Where no inverse exists, undo is refused and says what stays:
+
+```jsonc
+"send_email": {
+  "undo": false,
+  "stays": ["The email was delivered to $args.to."]
+}
+```
+
+```text
+Undo refused for w_8hq2m1zc: send_email has no inverse.
+The email was delivered to customer@example.com.
+```
+
+See [docs/undo-agent-actions.md](docs/undo-agent-actions.md).
+
+## Approval
+
+Set `"approve": true` on a tool, or `"approve": "writes"` on a server. A call to it is logged as `pending` and waits for a person.
+
+From a terminal:
+
+```sh
+npx mcp-safewrite pending
+npx mcp-safewrite approve w_3kd9x2ab
+npx mcp-safewrite reject w_3kd9x2ab --reason "wrong customer"
+```
+
+Or open the local page:
+
+```sh
+npx mcp-safewrite ui
+```
+
+The call waits up to 45 seconds. If nobody has decided by then, the agent gets the id and is told to call `approval_status`. After 10 minutes with no decision the request expires and nothing is sent. See [docs/approve-before-write.md](docs/approve-before-write.md).
+
+## How it decides what is a read
+
+For each tool, the first match wins:
+
+1. The config: the tool's own `kind`, then the server's `reads` and `writes` globs.
+2. A shipped preset for a recognised server.
+3. The tool's `readOnlyHint: true` annotation. Set `trustAnnotations: false` on a server to ignore it.
+4. Otherwise it is a write.
+
+Reads are passed through byte for byte and are not logged. Writes keep their upstream annotations, so client permission prompts still work.
+
+Most servers mark few tools as read-only, so many reads are treated as writes. That is safe but adds log rows. One line fixes it:
+
+```json
+"reads": ["get_*", "list_*", "search_*"]
+```
+
+The identical-call rule skips tools whose name starts with a read word such as `get`, `list`, `search` or `find`, so a read the proxy could not classify is never answered from memory.
+
+## Config reference
+
+One JSON file, comments allowed. `servers` has the same shape as `mcpServers` in client configs, and `mcpServers` is accepted too. Full reference with examples: [docs/configuration.md](docs/configuration.md).
+
+| Field | Where | Meaning | Default |
+|---|---|---|---|
+| `command`, `args`, `env`, `cwd` | server | Start a stdio server | |
+| `url`, `headers` | server | Connect to a streamable HTTP server | |
+| `preset` | server | Preset name, or `false` for none | detect |
+| `reads`, `writes` | server | Globs of tool names | |
+| `trustAnnotations` | server | Use `readOnlyHint` | `true` |
+| `approve` | server | `"writes"`: every write waits for a person | `false` |
+| `inject` | server | Add `idempotency_key` and `dry_run` to write schemas | `true` |
+| `kind` | tool | `"read"` or `"write"` | |
+| `unique` | tool | Argument names that make a call unique | |
+| `approve` | tool | Wait for a person | `false` |
+| `dryRun` | tool | The upstream's own dry-run argument or tool | |
+| `undo` | tool | Inverse tool, restore pair, or `false` | none |
+| `stays` | tool | What stays after this write, shown when undo is refused | |
+| `lookup` | tool | A read that tells whether a lost write happened | |
+| `redact` | tool | Extra argument names never written to disk | |
+| `note` | tool | One sentence added to the tool description | |
+| `timeout` | top, server, tool | How long to wait for an upstream answer | `5m` for writes |
+| `dedupeWindow` | top, server, tool | Identical-call window, `0` is off | `10m` |
+| `state` | top | Directory of the SQLite file | `~/.mcp-safewrite` |
+| `retention` | top | `"30d"`, `"forever"` | `30d` |
+| `approval.wait` | top | How long one call waits for a decision | `45s` |
+| `approval.timeout` | top | When a pending request expires | `10m` |
+| `notes` | top | Add the write id note to write results | `true` |
+
+Values may use `${VAR}` to read the proxy's environment. A missing variable stops startup and names the variable.
+
+## The proxy's own tools
+
+| Tool | What it does |
+|---|---|
+| `recent_writes` | Lists recent writes with id, status and whether undo is available |
+| `undo_write` | Undoes one write by id. `dry_run: true` shows the inverse call and sends nothing |
+| `approval_status` | Waits again for a pending approval and returns the outcome |
+| `preview_write` | Shows what a write would do without sending it |
+| `resolve_write` | Settles a write with a lost answer: `happened` or `did_not_happen` |
+
+If an upstream tool has the same name as one of these, the upstream tool is exposed as `<server>_<tool>`.
+
+## How this differs from what MCP already has
+
+- Tool annotations such as `idempotentHint` and `destructiveHint` are hints. They do not stop a second call. The proxy uses `readOnlyHint` to classify and passes all annotations through.
+- Client permission prompts ask inside the client, per call, while someone is watching. Approval here is stored, works when nobody is at the client, and can be decided from another terminal or the local page.
+- Elicitation also asks inside the client. The proxy does not use it.
+- The Tasks extension lets a client call now and fetch the result later. Client support is thin. `approval_status` is the portable form for now.
+- The spec has nothing for idempotency keys, dry run or undo. The 2026-07-28 revision removed stream resumability, so a broken stream loses the request and the client sends it again with a new id. That makes duplicate writes more likely.
+
+## Limits
+
+- A call that failed may still have done part of its work upstream. Failure frees the key, so a retry runs again. The failure note says this.
+- Undo works only where you declared an inverse, or a preset did. Everything else is refused with a list of what stays.
+- Approval is a seat belt. `approve` refuses to run without a terminal, but an agent with a shell can pass `--force`. Do not rely on it against an agent that has shell access and wants to get around it.
+- Upstream servers that need an OAuth sign-in are refused with an explanation. Use a static token header if the server offers one, or run an OAuth bridge such as `mcp-remote` as a stdio upstream.
+- Upstream servers that ask the user for input in the middle of a call (elicitation) are not supported through the proxy.
+- Secrets are redacted before they reach disk. A replayed result is the stored, redacted copy, so it can differ from the original. Results over 256 KB are stored cut, and images and audio are stored as size and digest only. A replay says what is missing.
+- The log is on one machine. Two proxies on the same machine share it. Two machines do not.
+- The client side is stdio only. There is no HTTP listener for agents.
+- The 10-minute identical-call rule treats two identical write calls within 10 minutes as one. If you really meant to send the same thing twice, the second is answered from the log. The agent can send a new `idempotency_key` to run it again on purpose. Turn the rule off with `"dedupeWindow": 0` at the top, on a server or on a tool.
+- Tested with the reference servers and local stub servers. Presets for hosted services are written from published tool lists. Each preset states what it was tested against.
+
+## Where state lives
+
+One SQLite file, `~/.mcp-safewrite/state.db`. The directory is mode 0700 and the file 0600. Set `MCP_SAFEWRITE_HOME` or `"state"` in the config to move it.
+
+It holds the write log with redacted arguments and results. After 30 days arguments and results are deleted. Rows with a caller or declared key keep the key and its digest, so "one invoice per order" still holds.
+
+To delete everything, stop your clients and remove the directory:
+
+```sh
+rm -rf ~/.mcp-safewrite
+```
+
+## More
+
+- [AGENTS.md](AGENTS.md): for an agent connected through the proxy
+- [docs/how-it-works.md](docs/how-it-works.md): row states and keys
+- [docs/duplicate-charges.md](docs/duplicate-charges.md), [docs/duplicate-emails.md](docs/duplicate-emails.md)
+- [docs/servers.md](docs/servers.md): shipped presets
+- [docs/hosted.md](docs/hosted.md): a possible hosted version, not built
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).
