@@ -291,10 +291,11 @@ The archived reference server. Its one tool, `query`, runs inside a read-only tr
 ## stripe
 
 Stripe's docs list tool names but no argument names or result shapes, so the preset has
-classification only. Every write has dedupe off, because Stripe answers some calls (refunds and
-the money movement tools) with a confirmation link and the same call is repeated after the
-person confirms. With dedupe off, a retry after a lost answer is sent again. Pass an
-`idempotency_key` on money-moving calls, or set `"approve": true` on them in your own config.
+classification only. The 10-minute identical-call rule stays on, so a retry after a lost answer
+is not sent twice. Stripe answers some calls (refunds and the money movement tools) with a
+confirmation link, and the same call is repeated after the person confirms. That repeat is
+answered from the first result unless it carries a new `idempotency_key`. The tool notes tell
+the agent so. Consider `"approve": true` on money-moving calls in your own config.
 
 The deprecated `@stripe/mcp` package only forwards to the hosted server. From 2027-01-11 the
 hosted server accepts only OAuth or agent API keys.
