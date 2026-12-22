@@ -11,7 +11,7 @@ file. Design decisions are in `DESIGN.md`.
 
 ## What works
 
-**Tests.** 617 tests in 36 files pass on Node 22.19. On Node 20.20 it is 616
+**Tests.** 664 tests in 38 files pass on Node 22.19. On Node 20.20 it is 663
 passed and 1 skipped (the `node:sqlite` driver case, which Node 20 does not have).
 Typecheck, build and the pack-and-install smoke (`npm run smoke`) pass on both.
 
@@ -35,7 +35,10 @@ Typecheck, build and the pack-and-install smoke (`npm run smoke`) pass on both.
 **Clients.**
 
 - Claude Code 2.1.346: verified live from the packed tarball, twice, by fresh
-  agents. All four features worked. It negotiated protocol 2026-07-28.
+  agents. All four features worked. It negotiated protocol 2026-07-28. The
+  model used `preview_write`, `recent_writes`, `undo_write` and
+  `approval_status` without being told their names, and sent its own
+  `idempotency_key` unprompted.
 - Claude Desktop, Cursor, Codex: not installed on this machine. Verified
   offline only: the documented config parses, the launch command starts the
   proxy and answers under both protocol versions, tool names and injected
@@ -47,6 +50,14 @@ and the model never saw it. Write results now also carry the note inside
 structured content under `mcp_safewrite`, and write tools no longer advertise
 the upstream's output schema. This was found only because the test used a real
 client.
+
+**The stranger test.** A fresh agent with only the tarball and its README got
+all four features working through Claude Code in four runs. It found dead ends,
+all fixed since: a `unique` rule on a tool with no undo could never be freed
+(there is now `mcp-safewrite release <id>`, person only, and no hint ever
+points at an undo that cannot work), a CLI undo that needed approval never sent
+after approval (it now waits), and admin flags missing from `--help`. The fixes
+were covered by tests but the stranger test was not run a second time.
 
 ## Where undo and dry run are real, and where they are a refusal
 
@@ -118,7 +129,13 @@ write and the snapshot the proxy takes right after it.
   never expires and beats the agent's key.
 - Redaction is by key name and value shape. A secret with an ordinary name and
   an ordinary look is stored.
+- A `unique` rule on a tool without undo holds until a person runs
+  `mcp-safewrite release <id>`.
+- `mcp-safewrite ui` creates the state directory if it is missing. The other
+  read-only commands do not.
 - Open items from the review are listed at the end of `ADVERSARIAL.md`.
+- CI (`.github/workflows/ci.yml`) has never run: there is no remote. The same
+  steps were run by hand on Node 20 and 22 on macOS, not on Linux.
 
 ## Name
 

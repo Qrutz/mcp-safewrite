@@ -428,7 +428,15 @@ export class Sandbox {
     await Promise.all(this.proxies.map((p) => p.close().catch(() => {})));
     for (const c of this.children) c.kill("SIGKILL");
     this.killStubs();
-    if (!process.env.MSW_E2E_KEEP) rmSync(this.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    if (!process.env.MSW_E2E_KEEP) {
+      // A child that is still shutting down can write into the directory while it is being
+      // removed. A leftover temp directory is harmless, so cleanup never fails a test.
+      try {
+        rmSync(this.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      } catch {
+        /* left for the OS to clean */
+      }
+    }
   }
 
   killStubs(): void {
