@@ -1,0 +1,21 @@
+// One stdio server and one streamable HTTP server behind one proxy.
+// Start the proxy with: npx -y mcp-safewrite --config /absolute/path/to/two-servers.jsonc
+// Set CRM_TOKEN in the environment the client gives the proxy. It is never written to this file.
+{
+  "servers": {
+    "files": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/absolute/path/to/folder"],
+      "tools": {
+        "write_file": { "dedupeWindow": 0 }
+      }
+    },
+    "crm": {
+      "url": "https://crm.example.com/mcp",
+      "headers": { "Authorization": "Bearer ${CRM_TOKEN}" },
+      "reads": ["get_*", "list_*", "search_*"],
+      "approve": "writes",
+      "timeout": "2m"
+    }
+  }
+}

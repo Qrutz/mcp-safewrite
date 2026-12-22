@@ -1,0 +1,68 @@
+// A made-up invoicing server. The tool names are examples: use the ones your server lists.
+// Start the proxy with: npx -y mcp-safewrite --config /absolute/path/to/invoicing.jsonc
+{
+  "servers": {
+    "invoicing": {
+      "command": "node",
+      "args": ["/absolute/path/to/invoicing-server.js"],
+      "env": { "INVOICING_API_KEY": "${INVOICING_API_KEY}" },
+
+      // These are reads. Everything not marked read-only is treated as a write.
+      "reads": ["get_*", "list_*", "find_*"],
+
+      "tools": {
+        "create_invoice": {
+          // One invoice per order. A repeat with the same order is answered from the log.
+          "unique": ["order_id"],
+          // A person approves each invoice before it is sent.
+          "approve": true,
+          // Undo voids the invoice the call created.
+          "undo": { "tool": "void_invoice", "args": { "invoice_id": "$result.id" } },
+          // If the answer is lost, check whether the invoice exists before sending again.
+          "lookup": {
+            "tool": "find_invoice",
+            "args": { "order_id": "$args.order_id" },
+            "found": "$lookup.id"
+          },
+          "timeout": "90s",
+          "note": "One invoice per order_id. A repeat returns the first invoice."
+        },
+
+        "update_invoice_due_date": {
+          // Undo puts the old due date back, unless someone changed it since.
+          "undo": {
+            "restore": {
+              "read": { "tool": "get_invoice", "args": { "invoice_id": "$args.invoice_id" } },
+              "write": {
+                "tool": "update_invoice_due_date",
+                "args": { "invoice_id": "$args.invoice_id", "due_date": "$prior.due_date" }
+              }
+            }
+          }
+        },
+
+        "send_invoice_email": {
+          "unique": ["invoice_id"],
+          "approve": true,
+          "undo": false,
+          "stays": ["The invoice email for $args.invoice_id was delivered to $args.to."]
+        },
+
+        "void_invoice": {
+          "unique": ["invoice_id"],
+          "undo": false,
+          "stays": ["Invoice $args.invoice_id is void. Create a new invoice to bill again."]
+        },
+
+        "charge_card": {
+          "unique": ["invoice_id"],
+          "approve": true,
+          "redact": ["payment_method_token"],
+          "undo": { "tool": "refund_charge", "args": { "charge_id": "$result.charge_id" } }
+        }
+      }
+    }
+  },
+  "retention": "90d",
+  "approval": { "wait": "45s", "timeout": "30m" }
+}
