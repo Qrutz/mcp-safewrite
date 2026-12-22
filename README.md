@@ -6,7 +6,59 @@ mcp-safewrite is an MCP proxy. Your agent connects to it, and it connects to the
 
 It runs on your machine. State is one SQLite file. There is no server to run and no account.
 
+```sh
+# put it in front of the server command you already use
+npx -y mcp-safewrite -- npx -y @modelcontextprotocol/server-memory
+```
+
+## The problem, and what changes
+
+A tool call times out. The agent cannot tell whether it ran, so it calls again. The server has no memory of the first call.
+
+```mermaid
+sequenceDiagram
+    participant A as Agent
+    participant S as Billing server
+    A->>S: create_invoice(order O-1001)
+    S--xA: the answer is lost
+    A->>S: create_invoice(order O-1001), again
+    S-->>A: invoice created
+    Note over S: two invoices for one order
+```
+
+With the proxy in between, the second call is answered from the log and never reaches the server.
+
+```mermaid
+sequenceDiagram
+    participant A as Agent
+    participant P as mcp-safewrite
+    participant S as Billing server
+    A->>P: create_invoice(order O-1001)
+    P->>S: create_invoice(order O-1001)
+    S--xP: the answer is lost
+    Note over P: logged as "sent, no answer"
+    A->>P: create_invoice(order O-1001), again
+    P-->>A: not sent again, here is what is known
+    Note over S: one invoice
+```
+
+## What a write gains
+
+| | What it does | How the agent uses it | Without any config |
+|---|---|---|---|
+| Repeat safety | The same call twice runs once. The second gets the first result and a note. | Nothing, or an `idempotency_key` | Identical calls within 10 minutes |
+| Dry run | Shows the exact call and sends nothing. | `dry_run: true`, or `preview_write` | Yes |
+| Log and undo | Every write is recorded. Undo runs the inverse you declared, or refuses and says what stays. | `recent_writes`, `undo_write` | The log. Undo needs a rule or a preset. |
+| Approval | The call waits until a person says yes or no. | It waits, then gets the outcome | No. One line of config. |
+
 ## Demo
+
+A real session against two local stub servers, a billing one and a mail one. Every line below came from the running proxy. Green is done, yellow is held back, red is refused.
+
+![A session through mcp-safewrite: a retried write is answered from the log, a dry run sends nothing, an email waits for approval, one write is undone and one undo is refused](docs/img/demo.svg)
+
+<details>
+<summary>The same session as plain text, from <code>npm run demo</code></summary>
 
 ```text
 mcp-safewrite demo  (proxy: node dist/cli/main.js --config safewrite.json)
@@ -42,6 +94,8 @@ config: billing.create_invoice: unique ["order_id"], undo void_invoice; mail.sen
   w_u3cp6b3e | just now | done | send_email | server mail | arguments {"to":"customer@example.t...
   w_8yph67vh | just now | done | create_invoice | server billing | arguments {"order_id":"O-100...
 ```
+
+</details>
 
 ## Install
 
@@ -204,6 +258,8 @@ Or open the local page:
 ```sh
 npx mcp-safewrite ui
 ```
+
+![The approval page: a send_email call waiting, with its arguments, an Approve button, a reason field and a Reject button](docs/img/approval-page.png)
 
 The call waits up to 45 seconds. If nobody has decided by then, the agent gets the id and is told to call `approval_status`. After 10 minutes with no decision the request expires and nothing is sent.
 

@@ -40,7 +40,8 @@
     "test:e2e": "npm run build && vitest run test/e2e",
     "smoke": "node scripts/pack-smoke.mjs",
     "demo": "npm run build && node demo/run-demo.mjs",
-    "prepublishOnly": "npm run typecheck && npm run build && npm test"
+    "prepublishOnly": "npm run typecheck && npm run build && npm test",
+    "assets": "npm run build && node demo/render-assets.mjs"
   },
   "keywords": [
     "mcp",

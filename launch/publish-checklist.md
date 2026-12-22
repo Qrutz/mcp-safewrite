@@ -26,7 +26,7 @@ The last command should print nothing except lines in this file that you choose 
 
 ## 2. Refresh the demo output
 
-The README demo block is real output from `npm run demo`. If any answer text changed since, run it again and replace the block:
+The README pictures (`docs/img/demo.svg`, `docs/img/approval-page.png`) are made from a real run by `npm run assets` (the screenshot needs Chrome). The plain text block under the demo picture is real output from `npm run demo`. If any answer text changed since, run both again and replace the block:
 
 ```sh
 npm run demo
