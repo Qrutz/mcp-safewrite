@@ -342,6 +342,14 @@ export interface Store {
   reject(id: string, by: string, reason?: string): WriteRecord | { refused: string };
   /** unknown -> ok ("happened") or failed ("did_not_happen"). */
   resolve(id: string, outcome: "happened" | "did_not_happen", by: string): WriteRecord | { refused: string };
+  /**
+   * A finished write stops holding its key, so the same call can be sent again. The write
+   * stays in the log as done. Who and when go into the row's detail. Refused for a row
+   * that holds no key, and for running, pending, approved and unknown rows.
+   */
+  release(id: string, by: string): WriteRecord | { refused: string };
+  /** True when the proxy instance that made a row has a fresh heartbeat, so an approval is acted on at once. */
+  isWatched(id: string): boolean;
   /** Turns pending rows past their time into expired, running rows of dead instances into unknown. */
   sweep(now?: number): void;
   /** Deletes or strips rows past retention. */
@@ -368,6 +376,17 @@ export interface UndoRequest {
   dryRun?: boolean;
   /** The CLI sets this: a person at the terminal may undo a write of any scope the config can reach. */
   anyScope?: boolean;
+  /**
+   * The CLI sets this: a person runs the undo in a terminal. The answers name commands,
+   * not agent tools. An undo that needs approval waits until it is approved, rejected or
+   * expired, however long that takes.
+   */
+  person?: {
+    /** Called once with the lines to print when the undo starts to wait for approval. */
+    onWaiting(text: string): void;
+    /** Fires on Ctrl-C. The wait stops and the request stays pending. */
+    signal?: AbortSignal;
+  };
 }
 
 /** One of the proxy's own tools, ready to be listed and called. */

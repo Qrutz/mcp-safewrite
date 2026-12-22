@@ -13,7 +13,7 @@ describe("dry run", () => {
     expect(t).toContain('tool create_invoice on server stub with arguments {"order_id":"O-1","amount":5}');
     expect(t).toContain('create_invoice runs once per order_id "O-1"');
     expect(t).toContain("If you make this call for real, it will be sent to stub.");
-    expect(t).toContain("Undo would be available through the tool void_invoice.");
+    expect(t).toContain("The real call could be undone through the tool void_invoice.");
     expect(meta(r)).toMatchObject({
       dryRun: true,
       sent: false,
@@ -55,7 +55,7 @@ describe("dry run", () => {
     const lost = await w.call("post", { body: "x", dry_run: "true" });
     expect(meta(lost)["realCallWould"]).toBe("refuse");
     expect(text(lost)).toContain("Settle it with resolve_write first");
-    expect(text(lost)).toContain("this tool is declared as not undoable");
+    expect(text(lost)).toContain("post is declared as not undoable.");
     expect(w.upstream.count("post")).toBe(1);
     expect(w.upstream.count("wire")).toBe(0);
   });

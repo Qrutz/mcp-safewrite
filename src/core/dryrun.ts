@@ -9,6 +9,7 @@ import { refuse, say, short, span, when, withNote } from "./messages.js";
 import type { Engine, ParsedCall } from "./pipeline.js";
 import { storeArgs } from "./redact.js";
 import { resolveTemplate } from "./template.js";
+import { undoAvailability } from "./undo.js";
 
 export interface Foresight {
   /** What a real call would do right now. */
@@ -39,7 +40,7 @@ export function foresee(engine: Engine, policy: ToolPolicy, parsed: ParsedCall):
       return {
         would: "replay",
         ofWrite: holder.id,
-        text: `If you make this call for real, it will not be sent. It will be answered with the stored result of write ${holder.id}, made ${when(holder.createdAt, now)}. ${holder.keySource === "unique" ? `To run it again, undo write ${holder.id} first.` : `To send it anyway, pass a new ${KEY_ARG}.`}`,
+        text: `If you make this call for real, it will not be sent. It will be answered with the stored result of write ${holder.id}, made ${when(holder.createdAt, now)}. ${holder.keySource === "unique" ? engine.freeRuleHint(holder, holder.kind === "call" && undoAvailability(engine, holder).available, "To run it again") : `To send it anyway, pass a new ${KEY_ARG}.`}`,
       };
     case "running":
       return { would: "wait_for_running", ofWrite: holder.id, text: `If you make this call for real, it will not be sent. It will wait for write ${holder.id}, an identical call that is running now, and get its result.` };
@@ -61,18 +62,22 @@ export function foresee(engine: Engine, policy: ToolPolicy, parsed: ParsedCall):
   }
 }
 
-/** Whether a write made with this policy could be undone afterwards. */
+/**
+ * Whether the real call could be undone afterwards. One statement, about the real call.
+ * `available` is true when an undo rule is declared. For a restore rule the outcome
+ * depends on what is there before the write, and the text says so.
+ */
 export function undoOutlook(policy: ToolPolicy): { available: boolean; text: string } {
   const u = policy.undo;
-  if (u === undefined) return { available: false, text: "Undo would not be available: no inverse is declared for this tool." };
-  if (u === false) return { available: false, text: "Undo would not be available: this tool is declared as not undoable." };
+  if (u === undefined) return { available: false, text: `No undo is declared for ${policy.tool}.` };
+  if (u === false) return { available: false, text: `${policy.tool} is declared as not undoable.` };
   if ("restore" in u) {
     return {
       available: true,
-      text: `Undo would be available if the value can be read with ${u.restore.read.tool} before the write: the proxy would put the old value back with ${u.restore.write.tool}.`,
+      text: `Undo depends on the value before the write: it works if ${u.restore.read.tool} can read it, and is refused if there was nothing there before.`,
     };
   }
-  return { available: true, text: `Undo would be available through the tool ${u.tool}.` };
+  return { available: true, text: `The real call could be undone through the tool ${u.tool}.` };
 }
 
 function keyLine(policy: ToolPolicy, parsed: ParsedCall): string {
@@ -153,7 +158,7 @@ export async function dryRunCall(engine: Engine, policy: ToolPolicy, parsed: Par
       detail: `Native dry run ${how}. It did not return a result: ${msg}`,
     });
     return say(
-      `Dry run ${row.id}. The upstream tool's own dry-run mode was used ${how}, and it did not return a result: ${msg}. The upstream may have seen this call. No key was taken. ${sight.text}`,
+      `Dry run ${row.id}. The upstream tool's own dry-run mode was used ${how}, and it did not return a result: ${msg}. The upstream may have seen this call, so it is logged as dry run ${row.id}. No key was taken. ${sight.text}`,
       { ...facts, id: row.id, status: "dry_run", native: true, upstreamSawCall: true },
       true,
     );
@@ -175,7 +180,7 @@ export async function dryRunCall(engine: Engine, policy: ToolPolicy, parsed: Par
   });
   const note = [
     `Dry run ${row.id}. The upstream tool's own dry-run mode was used ${how}; the upstream saw this call.`,
-    "What the upstream does in that mode is up to the upstream. The proxy logged it as a dry run, took no key, and it cannot be undone.",
+    `What the upstream does in that mode is up to the upstream. It is logged as dry run ${row.id}, because the upstream saw it. It took no key.`,
     keyLine(policy, parsed),
     sight.text,
     undo.text,

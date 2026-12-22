@@ -848,6 +848,53 @@ export class SqliteStore implements Store {
     });
   }
 
+  /**
+   * A finished write lets go of its key. The write stays in the log as done. This is the
+   * way out for a declared rule on a tool with no undo: a person decides that the same
+   * call may run again.
+   */
+  release(id: string, by: string): WriteRecord | { refused: string } {
+    return this.db.tx(() => {
+      const found = this.getRow(String(id).trim());
+      if (!found) return { refused: `No write with id ${id} is in the log.` };
+      const row = this.freshen(found);
+      const what = row.kind === "undo" ? "Undo" : "Write";
+      switch (row.status) {
+        case "running":
+          return { refused: `${what} ${row.id} is still running, so its key cannot be released. Wait for it to finish. Nothing was changed.` };
+        case "pending":
+          return { refused: `${what} ${row.id} waits for approval and was not sent. To stop it and free its key, run: mcp-safewrite reject ${row.id}. Nothing was changed.` };
+        case "approved":
+          return { refused: `${what} ${row.id} was approved and is not sent yet. To stop it and free its key, run: mcp-safewrite reject ${row.id}. Nothing was changed.` };
+        case "unknown":
+          return {
+            refused: `${what} ${row.id} was sent and no answer came back. Settle it first with: mcp-safewrite resolve ${row.id} happened, or: mcp-safewrite resolve ${row.id} not-happened. "not-happened" frees the key. Nothing was changed.`,
+          };
+        default:
+          break;
+      }
+      if (!row.holdsKey || !row.key) {
+        const why = !row.key ? "it has no key" : row.undoneBy ? `it was undone by ${row.undoneBy} and its key is already free` : `its key is already free (status ${row.status})`;
+        return { refused: `${what} ${row.id} holds no key: ${why}. There is nothing to release. Nothing was changed.` };
+      }
+      const now = this.now();
+      const note = `Key released by ${by} at ${new Date(now).toISOString()}. The write is still logged as done. The same call can be sent again.`;
+      this.db
+        .prepare("UPDATE writes SET holds_key = 0, detail = CASE WHEN detail IS NULL OR detail = '' THEN ? ELSE detail || ' ' || ? END WHERE id = ? AND holds_key = 1")
+        .run(note, note, row.id);
+      return this.getRow(row.id)!;
+    });
+  }
+
+  /** True when the proxy instance that made the row heartbeated a moment ago. */
+  isWatched(id: string): boolean {
+    const row = this.getRow(String(id).trim());
+    if (!row || !row.instance) return false;
+    const r = this.db.prepare("SELECT heartbeat_at FROM instances WHERE id = ?").get(row.instance);
+    if (!r) return false;
+    return this.now() - Number(r["heartbeat_at"]) <= this.deadMs;
+  }
+
   sweep(now?: number): void {
     const run = (): void => {
       this.noteLook(this.now());

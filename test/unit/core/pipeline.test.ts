@@ -56,7 +56,7 @@ describe("a plain write", () => {
       mcp_safewrite: { note: String(r.content[1]?.["text"]).replace("[mcp-safewrite] ", ""), write_id: m["id"], replayed: false, undo_available: false },
     });
     expect(text(r)).toContain(`Write ${String(m["id"])} is logged.`);
-    expect(text(r)).toContain("It cannot be undone: no inverse is declared");
+    expect(text(r)).toContain("It cannot be undone: no undo is declared for send.");
     expect(r._meta?.["up"]).toBe(1);
     expect(m).toMatchObject({ status: "ok", replayed: false, undoAvailable: false, key: { source: "caller" } });
     const row = w.core.store.get(String(m["id"]));
@@ -225,7 +225,9 @@ describe("declared uniqueness", () => {
     expect(meta(r)).toMatchObject({ replayed: true, replayOf: id });
     const note = text(r);
     expect(note).toContain('create_invoice runs once per order_id "A".');
-    expect(note).toContain(`undo write ${id} first with undo_write`);
+    // No undo is declared for this tool, so the note must not send the agent to undo_write.
+    expect(note).not.toContain("undo_write");
+    expect(note).toContain(`This write cannot be undone through the proxy. A person can free the rule with: mcp-safewrite release ${id} --state ${w.dir}`);
     expect(note).not.toContain("pass a new idempotency_key");
     const other = await w.call("create_invoice", { order_id: "A", amount: 2, idempotency_key: "try-3" });
     expect(other.isError).toBe(true);

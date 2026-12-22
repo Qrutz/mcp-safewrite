@@ -7,6 +7,8 @@
  */
 import type { CallRequest, Core, CoreOptions, OwnTool, ToolPolicy, ToolResult, UndoRequest, UpstreamCallOptions } from "../types.js";
 import { DEFAULTS, DRY_RUN_ALIAS, DRY_RUN_ARG, KEY_ARG, UpstreamError } from "../types.js";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { dryRunCall } from "./dryrun.js";
 import { deriveKey, digest, digestInput, type DerivedKey } from "./keys.js";
 import { META_KEY, ago, iso, refuse, resultText, say, short, span, when, withNote } from "./messages.js";
@@ -75,6 +77,15 @@ function parseFlag(v: unknown): boolean | "bad" {
 
 const MAX_ROUNDS = 6;
 
+/**
+ * What a printed admin command needs after it to reach this log: nothing for the default
+ * directory, else ` --state DIR`. A command hint without it would point at another log.
+ */
+export function stateFlagFor(stateDir: string): string {
+  if (stateDir === join(homedir(), ".mcp-safewrite")) return "";
+  return ` --state ${/^[A-Za-z0-9_@%+=:,./-]+$/.test(stateDir) ? stateDir : `'${stateDir.replace(/'/g, `'\\''`)}'`}`;
+}
+
 export class Engine {
   readonly store: SqliteStore;
   readonly instance = newInstanceId();
@@ -101,9 +112,12 @@ export class Engine {
   /** Outcomes the log could not take (disk full, file locked). Kept for waiters and tried again. */
   private readonly unrecorded = new Map<string, { outcome: SendOutcome; finish: Parameters<SqliteStore["finish"]>[2] }>();
   private readonly scopes = new Map<string, { id: string; label: string }>();
+  /** Goes after every admin command the proxy prints, so the command reaches this log. */
+  readonly stateFlag: string;
 
   constructor(opts: CoreOptions) {
     this.opts = opts;
+    this.stateFlag = stateFlagFor(opts.stateDir);
     this.policies = opts.policies;
     this.upstream = opts.upstream;
     this.pollMs = Math.max(5, opts.pollMs ?? 250);
@@ -755,10 +769,12 @@ export class Engine {
     this.store.bumpReplays(row.id);
     const now = this.now();
     const age = ago(Math.max(0, now - row.createdAt));
+    const undo = row.kind === "call" && row.status === "ok" ? undoAvailability(this, row) : { available: false };
     let head: string;
     if (row.keySource === "unique") {
       // A declared rule is not bypassed with a new key. Undoing the first write frees it.
-      head = `Nothing was sent: this is the stored result of write ${row.id}, made ${age}. ${row.tool} runs once per ${row.keyLabel}. A new ${KEY_ARG} does not change that. To run it again for the same ${row.keyLabel}, undo write ${row.id} first with undo_write.`;
+      // Where no undo can work, only a person can free it.
+      head = `Nothing was sent: this is the stored result of write ${row.id}, made ${age}. ${row.tool} runs once per ${row.keyLabel}. A new ${KEY_ARG} does not change that. ${this.freeRuleHint(row, undo.available, `To run it again for the same ${row.keyLabel}`)}`;
     } else if (row.keySource === "caller") {
       const windowMs = policy ? policy.keyWindowMs : DEFAULTS.keyWindowMs;
       const held = windowMs === null ? "A key is remembered with no time limit here." : `A key is remembered for ${span(windowMs)}.`;
@@ -777,8 +793,17 @@ export class Engine {
     // The upstream's blocks come first and the note last, as on a fresh write, so an agent
     // that reads the first block as data keeps working.
     // A replay is never optional to say: the facts go into the structured content whatever `notes` is.
-    const undo = row.kind === "call" && row.status === "ok" ? undoAvailability(this, row) : { available: false };
     return withNote(stored ?? { content: [] }, parts.join(" "), meta, "end", { write_id: row.id, replayed: true, undo_available: undo.available });
+  }
+
+  /**
+   * How to run a call again that a declared rule holds back. The hint is picked by what is
+   * true for the row: undo_write is named only when an undo of this row can work now.
+   * Otherwise only a person can free the rule, with the release command.
+   */
+  freeRuleHint(row: WriteRow, undoAvailable: boolean, purpose: string): string {
+    if (undoAvailable) return `${purpose}, undo it with undo_write (id "${row.id}"), then send again.`;
+    return `This write cannot be undone through the proxy. A person can free the rule with: mcp-safewrite release ${row.id}${this.stateFlag}`;
   }
 
   private mismatch(holder: WriteRow, policy: ToolPolicy): ToolResult {
@@ -793,8 +818,17 @@ export class Engine {
             : "was sent and its outcome is not known";
     const meta = { ...this.meta(holder), sent: false, mismatch: true };
     if (holder.keySource === "unique") {
+      // Each state has its own way forward. A hint that cannot work for this row is not printed.
+      const next =
+        holder.status === "ok"
+          ? this.freeRuleHint(holder, undoAvailability(this, holder).available, "To change what that write did")
+          : holder.status === "running"
+            ? "Wait for that write to finish, then look at it with recent_writes."
+            : holder.status === "pending" || holder.status === "approved"
+              ? `That write waits for a person. Call approval_status with id "${holder.id}" to follow it.`
+              : `Its outcome must be settled first: call resolve_write with id "${holder.id}" and outcome "happened" or "did_not_happen".`;
       return refuse(
-        `Refused. Nothing was sent. ${policy.tool} runs once per ${holder.keyLabel}, and write ${holder.id} ${state} for it ${when(holder.createdAt, now)} with other arguments. Call recent_writes to see that write. A new ${KEY_ARG} does not change this rule. To change what that write did, undo it with undo_write and send this call again.`,
+        `Refused. Nothing was sent. ${policy.tool} runs once per ${holder.keyLabel}, and write ${holder.id} ${state} for it ${when(holder.createdAt, now)} with other arguments. Call recent_writes to see that write. A new ${KEY_ARG} does not change this rule. ${next}`,
         meta,
       );
     }
@@ -817,6 +851,29 @@ export class Engine {
   async awaitDecision(id: string, signal: AbortSignal | undefined): Promise<void> {
     const watcher = this.ensureWatcher(id);
     await Promise.race([watcher, this.sleep(this.opts.approvalWaitMs, { signal })]);
+  }
+
+  /**
+   * For a person at a terminal: waits until a row that needs approval reaches an end,
+   * however long that takes. Stops early when the signal fires (the row stays as it is),
+   * or when the row was approved and the call could not leave the proxy.
+   */
+  async untilDecided(id: string, signal: AbortSignal | undefined): Promise<{ row: WriteRow | undefined; stopped?: boolean; notSent?: string }> {
+    for (;;) {
+      const found = this.store.db.closed ? undefined : this.store.getRow(id);
+      if (!found) return { row: undefined };
+      const row = this.store.freshRow(found);
+      if (row.status !== "pending" && row.status !== "approved" && row.status !== "running") return { row };
+      const why = this.notSent.get(id);
+      if (row.status === "approved" && why !== undefined && !this.watchers.has(id)) return { row, notSent: why };
+      if (signal?.aborted || this.closed) return { row, stopped: true };
+      await Promise.race([this.ensureWatcher(id), this.sleep(this.pollMs, { signal })]);
+    }
+  }
+
+  /** The upstream's own result of an approved call this process sent, when it is still kept. */
+  liveResult(id: string): ToolResult | undefined {
+    return this.sent.get(id)?.live;
   }
 
   private ensureWatcher(id: string): Promise<void> {
@@ -896,7 +953,7 @@ export class Engine {
       case "pending": {
         const left = row.approval.expiresAt !== null ? ` The request expires in ${span(Math.max(0, row.approval.expiresAt - now))}.` : "";
         return say(
-          `${what} waits for a person to approve it. Nothing was sent yet. Call approval_status with id "${row.id}" to wait for the decision. Do not send it again under another key. A person decides in a terminal with "mcp-safewrite approve ${row.id}" or "mcp-safewrite reject ${row.id}", or on the page from "mcp-safewrite ui".${left}`,
+          `${what} waits for a person to approve it. Nothing was sent yet. Call approval_status with id "${row.id}" to wait for the decision. Do not send it again under another key. A person decides in a terminal with "mcp-safewrite approve ${row.id}${this.stateFlag}" or "mcp-safewrite reject ${row.id}${this.stateFlag}", or on the page from "mcp-safewrite ui${this.stateFlag}".${left}`,
           { ...meta, pending: true, sent: false },
         );
       }
@@ -969,9 +1026,10 @@ export class Engine {
 
   undo(req: UndoRequest, signal?: AbortSignal): Promise<ToolResult> {
     if (this.closed || this.closing) return Promise.resolve(refuse("The proxy is shutting down. Nothing was sent. Try the undo again when it is back."));
-    return runUndo(this, req, signal).catch((e: unknown) => {
+    return runUndo(this, req, signal ?? req.person?.signal).catch((e: unknown) => {
       this.log(`undo of ${req.id} hit an internal error: ${errorText(e)}`);
-      return refuse(`mcp-safewrite hit an internal error: ${sentence(errorText(e))} Call recent_writes to see whether the undo was logged before you try again.`);
+      const look = req.person ? `Run "mcp-safewrite log${this.stateFlag}"` : "Call recent_writes";
+      return refuse(`mcp-safewrite hit an internal error: ${sentence(errorText(e))} ${look} to see whether the undo was logged before you try again.`);
     });
   }
 

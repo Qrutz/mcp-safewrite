@@ -8,7 +8,7 @@
  */
 import type { ToolCallSpec, ToolPolicy, ToolResult, UndoRequest } from "../types.js";
 import { digest } from "./keys.js";
-import { refuse, say, short, shortResult, when, withNote } from "./messages.js";
+import { refuse, say, short, shortResult, span, when, withNote } from "./messages.js";
 import { sentence, type Engine, type SendOutcome } from "./pipeline.js";
 import { storeArgs } from "./redact.js";
 import type { WriteRow } from "./store.js";
@@ -42,8 +42,53 @@ function contextOf(row: WriteRow): TemplateContext {
   return ctx;
 }
 
+/**
+ * The next step in words, for the two audiences: an agent that has the proxy's tools, or
+ * a person who ran `mcp-safewrite undo` in a terminal and has commands. A hint names
+ * only what its reader can really use.
+ */
+interface Voice {
+  person: boolean;
+  /** Where to find write ids. A full sentence. */
+  seeIds: string;
+  /** How to settle a row with a lost answer. Follows "then" or "first:". */
+  resolve(id: string): string;
+  /** After a failed undo. A full sentence. */
+  tryAgain: string;
+  /** Where later changes show. Follows "see". */
+  log: string;
+  /** How to watch a row end. A full sentence. */
+  seeEnd(id: string): string;
+  /** What joins an undo that is in flight. */
+  realUndo: string;
+}
+
+function voiceFor(engine: Engine, person: boolean): Voice {
+  if (!person) {
+    return {
+      person,
+      seeIds: "Call recent_writes to see the ids.",
+      resolve: (id) => `call resolve_write with id "${id}" and outcome "happened" or "did_not_happen"`,
+      tryAgain: "You can call undo_write for it again.",
+      log: "recent_writes",
+      seeEnd: () => "Call recent_writes to see how it ends.",
+      realUndo: "A real undo_write call",
+    };
+  }
+  const f = engine.stateFlag;
+  return {
+    person,
+    seeIds: `Run "mcp-safewrite log${f}" to see the ids.`,
+    resolve: (id) => `run "mcp-safewrite resolve ${id} happened${f}" or "mcp-safewrite resolve ${id} not-happened${f}"`,
+    tryAgain: "Run the same undo command to try again.",
+    log: `"mcp-safewrite log${f}"`,
+    seeEnd: (id) => `Run "mcp-safewrite log ${id}${f}" to see how it ends.`,
+    realUndo: "A real undo",
+  };
+}
+
 /** Why this row can never be undone, whatever the config says. Null when it can be looked at further. */
-function rowRefusal(row: WriteRow): string | null {
+function rowRefusal(engine: Engine, row: WriteRow, v: Voice = voiceFor(engine, false)): string | null {
   if (row.kind === "undo") {
     return `${row.id} is itself an undo (of write ${row.undoes}). An undo cannot be undone. To get the effect back, run the original call again: its key is free.`;
   }
@@ -56,11 +101,11 @@ function rowRefusal(row: WriteRow): string | null {
       return `Write ${row.id} failed, so there is nothing the proxy can undo. A failed call may still have done part of its work. Check the upstream by hand.`;
     case "pending":
     case "approved":
-      return `Write ${row.id} waits for approval and was not sent. There is nothing to undo. A person can stop it with "mcp-safewrite reject ${row.id}".`;
+      return `Write ${row.id} waits for approval and was not sent. There is nothing to undo. A person can stop it with "mcp-safewrite reject ${row.id}${engine.stateFlag}".`;
     case "running":
       return `Write ${row.id} is still running. Wait for it to finish, then try the undo again.`;
     case "unknown":
-      return `Write ${row.id} was sent and no answer came back, so it is not known whether there is anything to undo. Settle it first: call resolve_write with id "${row.id}" and outcome "happened" or "did_not_happen". Then try the undo again.`;
+      return `Write ${row.id} was sent and no answer came back, so it is not known whether there is anything to undo. Settle it first: ${v.resolve(row.id)}. Then try the undo again.`;
     case "rejected":
     case "expired":
       return `Write ${row.id} was ${row.status} before it was sent. Nothing was written, so there is nothing to undo.`;
@@ -77,7 +122,7 @@ function plan(engine: Engine, row: WriteRow): Plan {
   const policy = engine.policies.policy(row.server, row.tool);
   if (!policy) return { ok: false, why: `the rules for ${row.tool} are not known right now. ${engine.unavailable(row.server, row.tool)}`, listStays: false };
   const undo = policy.undo;
-  if (undo === undefined) return { ok: false, why: `no inverse is declared for the tool ${row.tool}.`, listStays: true };
+  if (undo === undefined) return { ok: false, why: `no undo is declared for ${row.tool}.`, listStays: true };
   if (undo === false) return { ok: false, why: `the tool ${row.tool} is declared as not undoable.`, listStays: true };
   const ctx = contextOf(row);
 
@@ -125,7 +170,7 @@ function plan(engine: Engine, row: WriteRow): Plan {
 
 /** Whether a logged write can be undone now, and if not, why. Sends nothing. */
 export function undoAvailability(engine: Engine, row: WriteRow): { available: boolean; why: string } {
-  const basic = rowRefusal(row);
+  const basic = rowRefusal(engine, row);
   if (basic) return { available: false, why: basic };
   if (engine.store.liveUndoOf(row.id)) return { available: false, why: `an undo of write ${row.id} is already in flight.` };
   const p = plan(engine, row);
@@ -133,7 +178,7 @@ export function undoAvailability(engine: Engine, row: WriteRow): { available: bo
 }
 
 /** The list of what stays in the outside world after a write that cannot be undone. */
-function staysList(engine: Engine, row: WriteRow): string {
+function staysList(engine: Engine, row: WriteRow, v: Voice): string {
   const policy = engine.policies.policy(row.server, row.tool);
   const lines = [
     `- The call ${engine.policies.exposedName(row.server, row.tool)} on server ${row.server}, made ${when(row.createdAt, engine.now())}.`,
@@ -141,7 +186,7 @@ function staysList(engine: Engine, row: WriteRow): string {
     `- Its result: ${shortResult(row.result, 240)}`,
   ];
   for (const s of renderStays(row, policy)) lines.push(`- ${s}`);
-  lines.push("This list is what the log knows. Later calls may have changed these things: see recent_writes.");
+  lines.push(`This list is what the log knows. Later calls may have changed these things: see ${v.log}.`);
   return `What stays:\n${lines.join("\n")}`;
 }
 
@@ -185,7 +230,7 @@ export async function checkRestoreStill(engine: Engine, originalId: string): Pro
 }
 
 /** The answer for an undo row that reached an end. */
-export function undoAnswer(engine: Engine, o: SendOutcome): ToolResult {
+export function undoAnswer(engine: Engine, o: SendOutcome, v: Voice = voiceFor(engine, false)): ToolResult {
   const row = o.row;
   const target = row.undoes ?? "?";
   const meta = { ...engine.meta(row), undoes: target };
@@ -202,40 +247,112 @@ export function undoAnswer(engine: Engine, o: SendOutcome): ToolResult {
     return withNote(o.live ?? row.result ?? { content: [] }, note, { ...meta, undone: true }, "end", { write_id: row.id, replayed: false, undo_available: false, undoes: target });
   }
   if (row.status === "failed") {
-    const text = `Undo ${row.id} of write ${target} failed. ${sentence(row.detail)} Write ${target} is still logged as done. You can call undo_write for it again.`;
+    const text = `Undo ${row.id} of write ${target} failed. ${sentence(row.detail)} Write ${target} is still logged as done. ${v.tryAgain}`;
     return o.live ? withNote({ ...o.live, isError: true }, text, { ...meta, undone: false }, "end") : say(text, { ...meta, undone: false }, true);
   }
   if (row.status === "unknown") {
     return say(
-      `Undo ${row.id} of write ${target} was sent and no answer came back. It may or may not have happened. ${sentence(row.detail)} A second undo is blocked until this is settled. Check whether the undo happened, then call resolve_write with id "${row.id}" and outcome "happened" or "did_not_happen".`,
+      `Undo ${row.id} of write ${target} was sent and no answer came back. It may or may not have happened. ${sentence(row.detail)} A second undo is blocked until this is settled. Check whether the undo happened, then ${v.resolve(row.id)}.`,
       { ...meta, undone: "unknown" },
       true,
     );
   }
+  if (v.person) return personApprovalAnswer(engine, row, {}, v);
   if (row.status === "pending" || row.status === "approved" || row.status === "running" || row.status === "rejected" || row.status === "expired") {
     return engine.approvalAnswer(row.id, { joined: false });
   }
   return say(`Undo ${row.id} of write ${target} has status ${row.status}.`, meta);
 }
 
+/** What a person at a terminal is told about an undo that needed approval and did not end as sent. */
+function personApprovalAnswer(engine: Engine, row: WriteRow, o: { stopped?: boolean; notSent?: string }, v: Voice): ToolResult {
+  const target = row.undoes ?? "?";
+  const f = engine.stateFlag;
+  const meta = { ...engine.meta(row), undoes: target, undone: false, sent: false };
+  const still = `Write ${target} is still logged as done.`;
+  switch (row.status) {
+    case "pending":
+      return say(
+        `Stopped waiting. Undo ${row.id} of write ${target} is still pending and nothing was sent. A person can still approve it with "mcp-safewrite approve ${row.id}${f}". After that, run the same undo command again: that sends it.`,
+        { ...meta, pending: true, stoppedWaiting: true },
+      );
+    case "approved":
+      if (o.notSent !== undefined) {
+        return say(
+          `Undo ${row.id} of write ${target} was approved, but it could not be sent: ${sentence(o.notSent)} Nothing left the proxy and the approval still stands. Run the same undo command again to send it.`,
+          { ...meta, pending: true },
+          true,
+        );
+      }
+      return say(`Stopped waiting. Undo ${row.id} of write ${target} was approved and is not sent yet. Run the same undo command again: that sends it.`, { ...meta, pending: true, stoppedWaiting: true });
+    case "running":
+      return say(`Stopped waiting while undo ${row.id} of write ${target} was being sent. ${v.seeEnd(row.id)}`, { ...meta, sent: true, stoppedWaiting: true });
+    case "rejected": {
+      const by = row.approval.decidedBy;
+      const from = by === "terminal" || by === "web page" ? `from the ${by}` : `by ${by ?? "a person"}`;
+      const reason = row.approval.reason ? ` Reason given: ${sentence(row.approval.reason)}` : "";
+      return say(`Undo ${row.id} of write ${target} was rejected ${from}.${reason} Nothing was sent. ${still}`, meta, true);
+    }
+    case "expired":
+      return say(`Undo ${row.id} of write ${target} expired. ${sentence(row.detail)} ${still} Run the same undo command to ask again.`, meta, true);
+    default:
+      return say(`Undo ${row.id} of write ${target} has status ${row.status}. ${v.seeEnd(row.id)}`, meta);
+  }
+}
+
+/**
+ * A person ran the undo in a terminal and it needs approval. Says so once, then waits
+ * until the request is approved (and sent), rejected or expired. Ctrl-C leaves it pending.
+ */
+async function waitForPerson(engine: Engine, undoId: string, person: NonNullable<UndoRequest["person"]>, v: Voice): Promise<ToolResult> {
+  const first = engine.store.getRow(undoId);
+  if (first && (first.status === "pending" || first.status === "approved")) {
+    const f = engine.stateFlag;
+    const what = `Undo ${first.id} of write ${first.undoes} (${first.tool} on ${first.server})`;
+    if (first.status === "pending") {
+      const left = first.approval.expiresAt !== null ? ` The request expires in ${span(Math.max(0, first.approval.expiresAt - engine.now()))}.` : "";
+      person.onWaiting(
+        [
+          `${what} needs a person to approve it. Nothing was sent yet.`,
+          "Approve it in another terminal:",
+          `  mcp-safewrite approve ${first.id}${f}`,
+          `or on the page from "mcp-safewrite ui${f}". To refuse it: mcp-safewrite reject ${first.id}${f}`,
+          `Waiting for the decision.${left} Ctrl-C stops the wait and leaves the request pending.`,
+        ].join("\n"),
+      );
+    } else {
+      person.onWaiting(`${what} was approved. Sending it now.`);
+    }
+  }
+  const end = await engine.untilDecided(undoId, person.signal);
+  if (!end.row) return refuse(`Undo ${undoId} is no longer in the log. ${v.seeIds}`);
+  const row = end.row;
+  if (row.status === "ok" || row.status === "failed" || row.status === "unknown") {
+    const live = engine.liveResult(row.id);
+    return undoAnswer(engine, { row, ...(live ? { live } : {}) }, v);
+  }
+  return personApprovalAnswer(engine, row, end, v);
+}
+
 export async function runUndo(engine: Engine, req: UndoRequest, signal: AbortSignal | undefined): Promise<ToolResult> {
   const id = typeof req.id === "string" ? req.id.trim() : "";
-  if (id === "") return refuse(`undo_write needs the id of a write, like "w_abc23456". Call recent_writes to see the ids. Nothing was sent.`);
+  const v = voiceFor(engine, req.person !== undefined);
+  if (id === "") return refuse(`${v.person ? "The undo" : "undo_write"} needs the id of a write, like "w_abc23456". ${v.seeIds} Nothing was sent.`);
 
   for (let round = 0; round < 4; round++) {
     const found = req.anyScope ? engine.store.getRow(id) : engine.ownRow(id);
-    if (!found) return refuse(`No write with id ${id} is in the log${req.anyScope ? "" : " of this proxy"}. Call recent_writes to see the ids. Nothing was sent.`);
+    if (!found) return refuse(`No write with id ${id} is in the log${req.anyScope ? "" : " of this proxy"}. ${v.seeIds} Nothing was sent.`);
     const row = engine.store.freshRow(found);
-    const basic = rowRefusal(row);
+    const basic = rowRefusal(engine, row, v);
     if (basic) return refuse(`${basic}${basic.includes("Nothing was sent") ? "" : " Nothing was sent."}`, { id: row.id, status: row.status });
 
     // One live undo per write. A second caller joins the first.
     const live = engine.store.liveUndoOf(id);
     if (live) {
-      if (live.status === "unknown") return undoAnswer(engine, { row: live });
+      if (live.status === "unknown") return undoAnswer(engine, { row: live }, v);
       if (live.status === "ok") return refuse(`Write ${id} was already undone by ${live.id}. Nothing was sent.`, { id, undoneBy: live.id });
       if (req.dryRun) {
-        return say(`Dry run. Nothing was sent. Undo ${live.id} of write ${id} is already in flight (${live.status}). A real undo_write call would join it.`, {
+        return say(`Dry run. Nothing was sent. Undo ${live.id} of write ${id} is already in flight (${live.status}). ${v.realUndo} would join it.`, {
           dryRun: true,
           sent: false,
           id,
@@ -243,21 +360,27 @@ export async function runUndo(engine: Engine, req: UndoRequest, signal: AbortSig
         });
       }
       if (live.status === "pending" || live.status === "approved") {
+        // The process that asked first may be gone, and the log may hold only a redacted
+        // copy of the arguments. This process can build the same call again from the
+        // original write, so it can send the undo once it is approved.
+        const again = plan(engine, row);
+        if (again.ok && again.tool === live.tool && digest(engine.store.secret, again.args) === live.argsHash) engine.holdArgs(live.id, again.args);
+        if (req.person) return waitForPerson(engine, live.id, req.person, v);
         await engine.awaitDecision(live.id, signal);
         return engine.approvalAnswer(live.id, { joined: true });
       }
       const waited = await engine.waitForUndo(live, signal);
       if (waited !== "settled") {
-        return say(`Undo ${live.id} of write ${id} is still running. Nothing more was sent. Call recent_writes to see how it ends.`, { id, undo: live.id, status: "running" });
+        return say(`Undo ${live.id} of write ${id} is still running. Nothing more was sent. ${v.seeEnd(live.id)}`, { id, undo: live.id, status: "running" });
       }
       const after = engine.store.getRow(live.id);
-      if (after && after.status !== "failed") return undoAnswer(engine, { row: engine.store.freshRow(after) });
+      if (after && after.status !== "failed") return undoAnswer(engine, { row: engine.store.freshRow(after) }, v);
       continue; // the first undo failed: this caller may try
     }
 
     const p = plan(engine, row);
     if (!p.ok) {
-      return refuse(`Write ${id} cannot be undone: ${sentence(p.why)} Nothing was sent.${p.listStays ? `\n${staysList(engine, row)}` : ""}`, {
+      return refuse(`Write ${id} cannot be undone: ${sentence(p.why)} Nothing was sent.${p.listStays ? `\n${staysList(engine, row, v)}` : ""}`, {
         id,
         status: row.status,
         undoAvailable: false,
@@ -288,7 +411,7 @@ export async function runUndo(engine: Engine, req: UndoRequest, signal: AbortSig
 
     if (p.restore) {
       const problem = await checkRestoreStill(engine, id);
-      if (problem) return refuse(`Write ${id} cannot be undone: ${sentence(problem)} Nothing was sent.\n${staysList(engine, row)}`, { id, undoAvailable: false, changedSince: true });
+      if (problem) return refuse(`Write ${id} cannot be undone: ${sentence(problem)} Nothing was sent.\n${staysList(engine, row, v)}`, { id, undoAvailable: false, changedSince: true });
     }
 
     const stored = storeArgs(p.args, inversePolicy.redact);
@@ -311,11 +434,12 @@ export async function runUndo(engine: Engine, req: UndoRequest, signal: AbortSig
     const undoRow = claim.inserted;
     if (undoRow.status === "pending") {
       engine.holdArgs(undoRow.id, p.args);
+      if (req.person) return waitForPerson(engine, undoRow.id, req.person, v);
       await engine.awaitDecision(undoRow.id, signal);
       return engine.approvalAnswer(undoRow.id, { joined: false });
     }
     // Like any write, an undo that left is not tied to the client.
-    return undoAnswer(engine, await engine.sendRow(undoRow, p.args, inversePolicy, undefined, { restoreChecked: true }));
+    return undoAnswer(engine, await engine.sendRow(undoRow, p.args, inversePolicy, undefined, { restoreChecked: true }), v);
   }
-  return refuse(`The undo of write ${id} kept meeting another undo that failed. Nothing was sent by this request. Call recent_writes, then try again.`, { id });
+  return refuse(`The undo of write ${id} kept meeting another undo that failed. Nothing was sent by this request. ${v.person ? `Look at ${v.log}` : "Call recent_writes"}, then try again.`, { id });
 }

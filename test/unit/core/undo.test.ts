@@ -226,7 +226,7 @@ describe("undo refused with what stays", () => {
   it("refuses when nothing is declared", async () => {
     const w = makeWorld([policy("post")]);
     const r = await w.core.undo({ id: String(meta(await w.call("post", { a: 1 }))["id"]) });
-    expect(text(r)).toContain("no inverse is declared for the tool post.");
+    expect(text(r)).toContain("cannot be undone: no undo is declared for post. Nothing was sent.");
   });
 });
 
