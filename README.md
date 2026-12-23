@@ -1,7 +1,5 @@
 # mcp-safewrite
 
-My agent did it twice. It created the invoice twice and emailed the customer twice.
-
 mcp-safewrite is an MCP proxy. Your agent connects to it, and it connects to the MCP servers you already run. Reads pass through unchanged. Writes become safe to repeat, can be previewed before they run, are kept in a local log you can undo from, and can wait for a person to approve them.
 
 It runs on your machine. State is one SQLite file. There is no server to run and no account.
